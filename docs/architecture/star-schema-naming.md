@@ -1,5 +1,11 @@
 # Star Schema Naming and Review
 
+## Reference diagram
+
+[Open the original Star Schema image](../../docs%20/architecture/Star%20Schema.png)
+
+![Retail Star Schema](../../docs%20/architecture/Star%20Schema.png)
+
 ## Naming convention applied
 
 - Keep the existing physical table prefixes and names: `Dim*` for dimensions and `Fact*` for facts. This preserves the approved visual model and avoids unnecessary table renames.
