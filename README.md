@@ -32,6 +32,10 @@ Ahmed and Hamed remain team members, but their implementation assignments are cu
 
 See docs/team/ownership.md for responsibilities and handoffs.
 
+## Architecture diagrams
+- [Editable Star Schema diagram](docs/architecture/star-schema.drawio)
+- [Star Schema naming and review notes](docs/architecture/star-schema-naming.md)
+
 ## Repository structure
 - contracts/ — new project data contract and source definitions
 - docs/architecture/ — architecture, data flow, and technical decisions
