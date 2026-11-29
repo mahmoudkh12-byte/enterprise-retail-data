@@ -1,69 +1,83 @@
 # End-to-End Data Flow
 
-## Logical flow
+## Approved architecture diagram
 
-```mermaid
-flowchart TD
-    ERP[ERP Master Data] --> M[Platform & Source Integration]
-    CDC[ERP CDC Changes] --> M
-    POS[POS Daily Files] --> E[Ingestion & Orchestration]
-    FX[FX API] --> E
-    WX[Weather API] --> E
-    SIM[Online Event Simulator] --> H[dbt, KPIs & Analytics]
-    H -->|Event payload handoff| W[Streaming, Lakehouse & Quality]
-    M --> RAW[ADLS Gen2 Raw Landing]
-    E --> RAW
-    W --> BR[Bronze Delta]
-    RAW --> BR
-    BR --> SI[Silver Delta]
-    SI --> GO[Gold Delta]
-    GO --> SQL[SQL Serving Layer - when approved]
-    SQL --> DBT[dbt Models & Marts]
-    DBT --> BI[Analytics & Reporting]
-    E --> AF[Airflow DAGs]
-    W --> AF
-    DBT --> AF
-```
+The image below is the reference Data Flow diagram supplied for this project. It is preserved as the visual source of truth; this document explains the stages shown in that image.
 
-## Layer responsibilities
+[Open the original Data Flow image](images/data-flow.jpeg)
 
-| Layer | Responsibility | Expected behavior |
-|---|---|---|
-| Raw / Landing | Preserve source arrivals | Keep source payloads and ingestion context; avoid destructive overwrites |
-| Bronze | Source-aligned Delta persistence | Track source identity and ingestion metadata; support replay |
-| Silver | Clean and conform data | Apply typing, validation, deduplication, and standardization |
-| Gold | Business-ready data | Publish conformed entities, facts, dimensions, and aggregates |
-| Serving | Query-ready access | Load only when the selected SQL serving option is approved |
-| dbt marts | Analytics definitions | Implement documented business logic, KPIs, tests, and lineage |
+![Enterprise Retail Data Platform — Data Flow](images/data-flow.jpeg)
 
-## Source-to-owner handoff
+## 1. Data sources
 
-| Source | Active accountable owner | Processing pattern |
-|---|---|---|
-| ERP master data | Mahmoud | Source integration / batch |
-| ERP CDC | Mahmoud | Ordered change processing |
-| POS daily files | Eman | Batch ingestion |
-| FX rates API | Eman | Scheduled API ingestion |
-| Weather API | Eman | Scheduled API ingestion |
-| Online event simulator | Habiba | Event generation and schema handoff |
-| Online event stream | Wedad | Streaming ingestion and processing |
+The diagram shows five source groups:
 
-## Operational sequence
+- **Open-Meteo API** — weather data.
+- **Frankfurter API** — foreign-exchange (FX) rates.
+- **ERP Master Data + CDC** — master/reference data and change records.
+- **Online Events / Clickstream** — online activity events.
+- **POS Daily CSV** — daily point-of-sale files.
 
-1. Confirm source contract and access.
-2. Land source data in the agreed Raw paths.
-3. Ingest and persist source-aligned Bronze data.
-4. Validate, deduplicate, and conform data into Silver.
-5. Apply business transformations and publish Gold.
-6. Reconcile Gold outputs against source/control totals.
-7. Load SQL serving only when required and cost-approved.
-8. Run dbt models, tests, and documentation.
-9. Orchestrate dependencies and alert on failures.
+**Airflow — Orchestration & Monitoring** is shown alongside the source systems. Its dotted connections represent orchestration and monitoring relationships, not a separate business-data source.
 
-## Important implementation notes
+## 2. Ingestion
 
-- The diagram is a logical architecture, not a claim that every component is already deployed.
-- Airflow orchestration is owned by Eman; task ownership remains with each workstream owner.
-- Habiba owns the simulator; Wedad owns the streaming runtime and event-time processing.
-- Mahmoud coordinates ERP/CDC source integration and the Gold-to-SQL serving/reconciliation path.
-- The new contract must define exact paths, formats, schemas, and data-quality rules before production implementation.
+The diagram identifies four ingestion paths:
+
+- **API Extraction** for the Open-Meteo and Frankfurter APIs.
+- **CDC Capture** for ERP change data.
+- **Structured Streaming** for online clickstream events.
+- **Python Ingestion** for POS daily CSV files.
+
+Airflow coordinates and monitors the ingestion and downstream processing activities shown with dotted lines.
+
+## 3. Azure Data Lake Storage Gen2
+
+The diagram shows three storage containers:
+
+- **Raw Container** — landing area for ingested source data.
+- **Delta Container** — storage location for the lakehouse Delta layers.
+- **Curated Container** — reserved curated/export area shown in the architecture.
+
+The ingestion paths land source data in Raw. The lakehouse processing path reads Raw and writes its Delta outputs to the Delta container.
+
+## 4. Spark / Lakehouse
+
+The processing sequence shown is:
+
+1. **Bronze Layer** — source-aligned persisted data.
+2. **Silver Layer** — cleaned and conformed data.
+3. **Data Quality Checks** — validation gate before publication.
+4. **Gold Layer** — business-ready datasets.
+
+The diagram also shows the Delta container as the storage destination for the lakehouse layers.
+
+## 5. Azure Synapse Dedicated SQL Pool
+
+The Gold output flows to **COPY INTO**, then to the **Star Schema**, which is organized into:
+
+- Fact Tables
+- Dimension Tables
+
+The Dedicated SQL Pool is part of the target architecture shown in the supplied diagram. It is not a statement that the pool has already been provisioned or should be left running. Provisioning and runtime use remain subject to the project's cost review and approval.
+
+## 6. dbt
+
+The diagram shows the analytical transformation sequence:
+
+1. Staging
+2. Intermediate
+3. Marts
+4. Business KPIs
+
+Fact and dimension tables feed the dbt model layers, and the resulting marts support business KPI reporting.
+
+## End-to-end sequence
+
+**Sources → Ingestion → ADLS Gen2 Raw → Spark Bronze → Silver → Data Quality Checks → Gold → Synapse COPY INTO → Star Schema (Facts & Dimensions) → dbt (Staging → Intermediate → Marts) → Business KPIs**
+
+Airflow provides orchestration and monitoring across the pipeline, as represented by the dotted connections in the supplied diagram.
+
+## Diagram fidelity
+
+This document intentionally follows the supplied Data Flow image. It does not replace the image with a different logical flow or change its stages, labels, or relationships. Implementation details such as exact file formats, table schemas, retry policies, and data-quality thresholds must be specified separately before production implementation.
