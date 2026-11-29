@@ -4,9 +4,9 @@
 
 The image below is the reference Data Flow diagram supplied for this project. It is preserved as the visual source of truth; this document explains the stages shown in that image.
 
-[Open the original Data Flow image](images/data-flow.jpeg)
+[Open the original Data Flow image](Data_flow.jpeg)
 
-![Enterprise Retail Data Platform — Data Flow](images/data-flow.jpeg)
+![Enterprise Retail Data Platform — Data Flow](Data_flow.jpeg)
 
 ## 1. Data sources
 
