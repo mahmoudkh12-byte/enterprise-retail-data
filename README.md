@@ -36,12 +36,8 @@ See docs/team/ownership.md for responsibilities and handoffs.
 
 The supplied reference diagrams are documented without changing their original content:
 
-- [Open Data Flow diagram](docs/architecture/images/data-flow.jpeg)
-- [Open Star Schema diagram](docs/architecture/images/star-schema.png)
-
-[![Data Flow diagram](docs/architecture/images/data-flow.jpeg)](docs/architecture/images/data-flow.jpeg)
-
-[![Star Schema diagram](docs/architecture/images/star-schema.png)](docs/architecture/images/star-schema.png)
+- [Open Data Flow diagram](docs/architecture/Data_flow.jpeg)
+- [Open Star Schema diagram](docs/architecture/Star Schema.drawio.png)
 
 See [Data Flow documentation](docs/architecture/data-flow.md), [Architecture Overview](docs/architecture/overview.md), and [Architecture Decision Log](docs/architecture/decisions.md).
 
