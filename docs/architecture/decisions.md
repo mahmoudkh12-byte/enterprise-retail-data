@@ -7,7 +7,7 @@ A decision is final only when its status is marked **Accepted** and its owner/re
 ## Reference diagrams
 
 - [Data Flow diagram](Data_flow.jpeg)
-- [Star Schema diagram](../../docs%20/architecture/Star%20Schema.png)
+- [Star Schema diagram](Star%20Schema.png)
 
 ## Decision template
 
