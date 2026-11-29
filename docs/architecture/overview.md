@@ -1,46 +1,85 @@
 # Architecture Overview
 
 ## Purpose
-Build a retail data platform on Azure that consolidates operational and digital retail data, applies quality and business transformations, and publishes trusted analytical outputs.
 
-## Source domains
-- ERP master data: products, stores, customers.
-- ERP change data: inventory and purchasing changes, including inserts, updates, and deletes.
-- POS: daily store sales files.
-- Online: clickstream and order events.
-- External APIs: foreign-exchange rates and daily weather observations.
+Build an Azure-based retail data platform that consolidates ERP master data and changes, POS sales files, online clickstream events, foreign-exchange rates, and weather observations into trusted analytical outputs and business KPIs.
 
-Exact schemas, keys, formats, and validation rules belong in the new contract under contracts/. They are not copied from the legacy repository.
+## Reference architecture diagram
 
-## Logical layers
-1. Source / Raw landing — preserve received source files/events with ingestion metadata.
-2. Bronze — source-aligned Delta tables with traceability and replay support.
-3. Silver — validated, typed, deduplicated, and conformed datasets.
-4. Gold — business-ready facts, dimensions, and aggregates.
-5. Serving / Analytics — SQL serving and dbt models/marts for reporting.
+The supplied Data Flow image is the visual reference for the platform architecture.
 
-## Processing patterns
-- Batch: POS files, master data extracts, and API snapshots.
-- Change processing: ERP CDC records with deterministic ordering and explicit delete handling.
-- Streaming: online events with event-time processing, checkpoints, and late-arrival handling.
-- Orchestration: Airflow coordinates dependencies, schedules, retries, and operational visibility.
+[Open the original Data Flow image](images/data-flow.jpeg)
 
-## Azure components
-- ADLS Gen2 for landing and lakehouse storage.
-- Azure Synapse Spark for Delta processing.
-- Synapse SQL serving only when justified by workload and approved cost.
-- Airflow for orchestration.
-- dbt-synapse for analytical transformations when the serving target is available.
+![Enterprise Retail Data Platform — Data Flow](images/data-flow.jpeg)
+
+The diagram is organized into six numbered areas:
+
+1. Data Sources
+2. Ingestion
+3. Azure Data Lake Storage Gen2
+4. Spark / Lakehouse
+5. Azure Synapse Dedicated SQL Pool
+6. dbt
+
+Airflow — Orchestration & Monitoring — is shown beside the source systems, with dotted connections to the pipeline activities.
+
+## Source systems
+
+- **Open-Meteo API:** weather observations.
+- **Frankfurter API:** FX rates.
+- **ERP Master Data + CDC:** ERP reference/master data and change capture.
+- **Online Events / Clickstream:** online activity events.
+- **POS Daily CSV:** daily point-of-sale files.
+
+## Ingestion paths
+
+- API Extraction for weather and FX API data.
+- CDC Capture for ERP changes.
+- Structured Streaming for online clickstream events.
+- Python Ingestion for POS daily CSV files.
+
+Airflow coordinates and monitors pipeline execution.
+
+## Storage and lakehouse layers
+
+Azure Data Lake Storage Gen2 is shown with three containers:
+
+- **Raw Container:** landing area for ingested source data.
+- **Delta Container:** storage for the Bronze, Silver, and Gold Delta layers.
+- **Curated Container:** curated/export area represented in the architecture.
+
+The Spark / Lakehouse sequence is:
+
+**Bronze → Silver → Data Quality Checks → Gold**
+
+## Serving and analytics
+
+The target serving path shown in the diagram is:
+
+**Gold → Azure Synapse Dedicated SQL Pool (COPY INTO) → Star Schema → Fact Tables and Dimension Tables → dbt Staging → Intermediate → Marts → Business KPIs**
+
+The Star Schema is documented in a separate supplied image:
+
+[Open the original Star Schema image](images/star-schema.png)
+
+![Retail Star Schema](images/star-schema.png)
+
+The Dedicated SQL Pool is part of the target design in the diagram. The current Azure environment and cost approval must be checked before provisioning or using it; the diagram alone does not mean the resource is already deployed.
+
+## Processing and orchestration patterns
+
+- **API batch extraction:** weather and FX data.
+- **ERP change capture:** CDC ingestion.
+- **Streaming:** online clickstream events.
+- **File ingestion:** daily POS CSV files through Python ingestion.
+- **Lakehouse processing:** Spark-based Bronze, Silver, quality checks, and Gold.
+- **Analytics transformation:** dbt staging, intermediate, and marts.
+- **Orchestration and monitoring:** Airflow.
 
 ## Cost guardrails
-The project budget is USD 100. Use the smallest practical Spark configuration, stop sessions when idle, and avoid leaving Dedicated SQL Pool running. Validate current Azure pricing before enabling paid resources.
 
-## Open design decisions
-- Final path conventions and table naming.
-- New source contracts and schema evolution rules.
-- ERP CDC ordering, replay, and delete semantics.
-- POS price/discount semantics and revenue formula.
-- FX rate direction and conversion formula.
-- Required fields by online event type.
-- Streaming late-event policy and quality thresholds.
-- SQL serving choice and cost approval.
+The project budget is USD 100. Use the smallest practical Spark configuration, stop sessions when idle, and avoid leaving paid compute running. The Dedicated SQL Pool must not be provisioned or started without a workload justification and explicit cost review.
+
+## Scope of this document
+
+This overview describes the architecture represented by the supplied diagrams. Exact source schemas, keys, paths, file formats, CDC ordering, event contracts, KPI formulas, and operational thresholds belong in the implementation specifications and data contracts; they are not inferred from the diagrams.
