@@ -87,5 +87,5 @@ A decision is final only when its status is marked **Accepted** and its owner/re
 - **Owner:** Mahmoud; reviewed by Habiba
 - **Context:** The supplied Star Schema diagram shows DimCurrency, DimDate, DimStore, DimProduct, DimCustomer, and DimSalesChannel, together with FactExchangeRates, FactWeather, FactInventory, FactOrderLines, and FactSales.
 - **Decision:** Preserve the entities and relationships represented in the supplied Star Schema image as the current design baseline. Do not silently rename or remove tables based only on assumptions.
-- **Open items:** Confirm the grain of every fact table, especially the relationship between FactOrderLines and FactSales; define the exact meaning and unit of Discount; confirm the role of currency in sales; and verify the FactOrderLines-to-DimStore relationship because StoreKey is not shown in FactOrderLines in the supplied image.
+- **Open items:** Confirm the grain of every fact table, especially the distinction between FactOrderLines and FactSales; define the exact meaning and unit of Discount; and confirm whether sales measures need an explicit currency reference.
 - **Constraint:** Do not treat the Star Schema as implementation-ready until grains, keys, measure definitions, and relationship cardinalities are confirmed.
