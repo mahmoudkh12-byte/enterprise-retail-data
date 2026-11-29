@@ -33,8 +33,17 @@ Ahmed and Hamed remain team members, but their implementation assignments are cu
 See docs/team/ownership.md for responsibilities and handoffs.
 
 ## Architecture diagrams
-- [Editable Star Schema diagram](docs/architecture/star-schema.drawio)
-- [Star Schema naming and review notes](docs/architecture/star-schema-naming.md)
+
+The supplied reference diagrams are documented without changing their original content:
+
+- [Open Data Flow diagram](docs/architecture/images/data-flow.jpeg)
+- [Open Star Schema diagram](docs/architecture/images/star-schema.png)
+
+[![Data Flow diagram](docs/architecture/images/data-flow.jpeg)](docs/architecture/images/data-flow.jpeg)
+
+[![Star Schema diagram](docs/architecture/images/star-schema.png)](docs/architecture/images/star-schema.png)
+
+See [Data Flow documentation](docs/architecture/data-flow.md), [Architecture Overview](docs/architecture/overview.md), and [Architecture Decision Log](docs/architecture/decisions.md).
 
 ## Repository structure
 - contracts/ — new project data contract and source definitions
