@@ -60,9 +60,9 @@ The target serving path shown in the diagram is:
 
 The Star Schema is documented in a separate supplied image:
 
-[Open the original Star Schema image](../../docs%20/architecture/Star%20Schema.png)
+[Open the original Star Schema image](Star%20Schema.png)
 
-![Retail Star Schema](../../docs%20/architecture/Star%20Schema.png)
+![Retail Star Schema](Star%20Schema.png)
 
 The Dedicated SQL Pool is part of the target design in the diagram. The current Azure environment and cost approval must be checked before provisioning or using it; the diagram alone does not mean the resource is already deployed.
 
