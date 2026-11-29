@@ -1,0 +1,72 @@
+# Template only — not an approved schema.
+# Create the new project contract by agreeing on each source and table with its owner.
+# Do not copy the legacy retail-platform contract into this file without a deliberate review.
+
+contract:
+  name: enterprise_retail_data_platform
+  version: "0.1.0"
+  status: draft
+  description: "New contract for the Enterprise Retail Data Platform."
+  conventions:
+    naming: snake_case
+    timestamp_timezone: UTC
+    date_format: "YYYY-MM-DD"
+    identifiers: string
+    money_precision: "TBD"
+    null_policy: "TBD"
+
+ownership:
+  platform_source_systems: Mahmoud
+  ingestion_orchestration: Eman
+  streaming_lakehouse_quality: Wedad
+  dbt_kpis_analytics: Habiba
+
+sources:
+  - name: erp_master
+    owner: Mahmoud
+    ingestion_pattern: batch
+    entities: []
+    status: pending_definition
+
+  - name: erp_cdc
+    owner: Mahmoud
+    ingestion_pattern: change_data_capture
+    entities: []
+    status: pending_definition
+
+  - name: pos
+    owner: Eman
+    ingestion_pattern: batch
+    entities: []
+    status: pending_definition
+
+  - name: fx_api
+    owner: Eman
+    ingestion_pattern: scheduled_api
+    entities: []
+    status: pending_definition
+
+  - name: weather_api
+    owner: Eman
+    ingestion_pattern: scheduled_api
+    entities: []
+    status: pending_definition
+
+  - name: online_events
+    simulator_owner: Habiba
+    streaming_owner: Wedad
+    ingestion_pattern: streaming
+    entities: []
+    status: pending_definition
+
+tables: []
+
+# Each table definition should eventually include:
+# - name and owning workstream
+# - source and grain
+# - primary key and foreign keys
+# - columns with types, nullability, and constraints
+# - source format and landing path
+# - event/CDC semantics where applicable
+# - quality rules and quarantine behavior
+# - schema evolution policy
