@@ -199,10 +199,15 @@ source_entities:
     initial_load:
       operation: I
       sequence: 1
-      coverage: every_generator_valid_product_store_assortment_pair
+      coverage: baseline_assortment_pairs
       quantity_on_hand: "required, may be zero"
       event_time: "2026-08-31T23:59:59Z; before window_start_date"
-      rule: "Every valid assortment pair must receive exactly one initial I event before the observation window. No invalid pair may receive an event."
+      rule: "Every pair in the baseline assortment at window start receives exactly one I event with seq = 1 before the observation window."
+    new_pair_introduction:
+      first_operation: I
+      first_sequence: 1
+      event_time: "The actual effective introduction timestamp, which may fall inside the observation window."
+      rule: "A pair introduced after window_start_date has no event before introduction; its first event is I with seq = 1. No event may be generated for an invalid product-store pair."
     ordering_and_replay:
       ordering_key: seq
       ordering_scope: [product_id, store_id]
@@ -226,7 +231,9 @@ source_entities:
       - "seq must be positive, non-null, and unique per product-store key; arrival order is unconstrained."
       - "Sequence gaps are allowed and are not rejected by themselves."
       - "For each key, ts must be non-decreasing when rows are ordered by seq; violations are quarantined."
-      - "Each valid assortment pair must have exactly one initial I event with seq = 1 and ts before window_start_date."
+      - "Every baseline-assortment pair must have exactly one I event with seq = 1 and ts before window_start_date."
+      - "A pair first introduced during the observation window must have no earlier event and must begin with I, seq = 1, at its effective introduction timestamp."
+      - "No event may reference a product-store pair excluded by the generator's assortment rules."
       - "ts is event-time metadata and must not replace seq for ordering."
       - "quantity_on_hand must be >= 0 for I and U."
       - "A D event must not carry a quantity after-image."
