@@ -3,7 +3,7 @@
 
 contract:
   name: enterprise_retail_data_platform
-  version: "0.2.0"
+  version: "0.3.0"
   status: draft
   description: >-
     Canonical project-defined synthetic retail data contract. Source schemas
@@ -20,6 +20,14 @@ dataset_profile:
   phase_1:
     data_generation: synthetic
     observation_window_days: 90
+    window_start_date: "2026-09-01"
+    window_end_exclusive: "2026-11-30"
+    inventory_snapshot_schedule: weekly_sunday
+    inventory_snapshot_cutoff_utc: "23:59:59"
+    first_snapshot_date: "2026-09-06"
+    last_snapshot_date: "2026-11-29"
+    expected_snapshot_count: 13
+    initial_inventory_load_timestamp_utc: "2026-08-31T23:59:59Z"
     products: 500
     stores: 20
     customers: 10000
@@ -31,11 +39,9 @@ dataset_profile:
       value: 10000
       assumption: "Full 500-product × 20-store assortment; revise if assortment coverage is sparse."
     inventory_snapshot_rows:
-      formula: "500 products × 20 stores × actual_snapshot_count"
-      note: >-
-        The actual snapshot count depends on the configured 90-day window boundaries
-        and weekly schedule. 130000 rows assumes exactly 13 snapshots and full
-        product-store coverage; it is not a fixed contract guarantee.
+      formula: "500 products × 20 stores × expected_snapshot_count"
+      expected_value: 130000
+      assumption: "Full 500 × 20 assortment and the fixed 13 Sunday snapshots in this Phase 1 window."
 
 ownership:
   platform_source_systems: Mahmoud
@@ -110,6 +116,7 @@ source_entities:
       - "product_id is unique and non-null."
       - "sku is unique and non-null."
       - "updated_at >= created_at."
+      - "unit_price must be greater than unit_cost for the synthetic master catalog; realized sales margin may still be negative after discounts/promotions."
       - "Inactive products are retained; do not physically remove them from master history."
 
   stores:
@@ -138,6 +145,7 @@ source_entities:
       - "updated_at >= created_at."
       - "Retain inactive outlets."
       - "Warehouse is not a valid store_type in this contract."
+      - "Every (country, city) pair must resolve to exactly one row in reference_entities.city_coordinates before weather ingestion/join."
 
   customers:
     source: erp_master
@@ -169,7 +177,7 @@ source_entities:
       - "Retain inactive customers."
       - "All generated customer records must be synthetic, not real-person data."
 
-  cdc_change_record:
+  inventory_cdc_change_record:
     source: erp_cdc
     scope: inventory
     grain: one_change_event_per_product_store_key
@@ -181,16 +189,27 @@ source_entities:
       - { name: product_id, type: STRING, nullable: false }
       - { name: store_id, type: STRING, nullable: false }
       - { name: op, type: STRING, nullable: false, allowed_values: [I, U, D] }
-      - { name: seq, type: BIGINT, nullable: false, description: "Monotonically increasing sequence per (product_id, store_id)." }
-      - { name: ts, type: TIMESTAMP, nullable: false, timezone: UTC, description: "Source event time; not the ordering key." }
+      - { name: seq, type: BIGINT, nullable: false, constraint: "> 0", description: "Unique sequence per (product_id, store_id); sequence gaps are allowed." }
+      - { name: ts, type: TIMESTAMP, nullable: false, timezone: UTC, description: "Source event time; not the ordering key. Must be non-decreasing as seq increases within the same key." }
       - { name: quantity_on_hand, type: "DECIMAL(18,3)", nullable: true, required_when: "op in [I, U]", description: "Full after-image for I/U; must be null for D." }
     operation_semantics:
       I: "Insert a product-store inventory state. quantity_on_hand is required and must be >= 0."
       U: "Replace the product-store inventory state with the full after-image. quantity_on_hand is required and must be >= 0."
       D: "Delete the product-store inventory state. quantity_on_hand must be null; preserve the event in Bronze."
+    initial_load:
+      operation: I
+      sequence: 1
+      coverage: every_generator_valid_product_store_assortment_pair
+      quantity_on_hand: "required, may be zero"
+      event_time: "2026-08-31T23:59:59Z; before window_start_date"
+      rule: "Every valid assortment pair must receive exactly one initial I event before the observation window. No invalid pair may receive an event."
     ordering_and_replay:
       ordering_key: seq
       ordering_scope: [product_id, store_id]
+      arrival_order: "Unconstrained; events may arrive in any order."
+      sequence_gaps: "Allowed; a gap alone is not a quarantine condition. Full after-images make the latest received valid state reconstructable; source completeness is monitored separately."
+      timestamp_monotonicity: "When events for one key are sorted by seq, ts must be non-decreasing. A higher seq with an earlier ts is quarantined."
+      reinsert_after_delete: "A later I may reintroduce a deleted pair, using a seq greater than the D event."
       apply_condition: "source.seq > target.last_seq"
       duplicate_policy: >-
         The same (product_id, store_id, seq) with the same payload is a duplicate
@@ -204,15 +223,45 @@ source_entities:
         Replaying the same CDC event set must produce the same Silver current state.
     quality_rules:
       - "product_id and store_id must reference known master records."
-      - "seq must be non-null and strictly increasing per product-store key."
+      - "seq must be positive, non-null, and unique per product-store key; arrival order is unconstrained."
+      - "Sequence gaps are allowed and are not rejected by themselves."
+      - "For each key, ts must be non-decreasing when rows are ordered by seq; violations are quarantined."
+      - "Each valid assortment pair must have exactly one initial I event with seq = 1 and ts before window_start_date."
       - "ts is event-time metadata and must not replace seq for ordering."
       - "quantity_on_hand must be >= 0 for I and U."
       - "A D event must not carry a quantity after-image."
 
+source_policies:
+  fx_rates:
+    status: policy_defined_schema_pending
+    as_of_rule: >-
+      For a sale on date D, use the latest available FX rate whose rate_date is
+      less than or equal to D. Weekend and holiday dates carry forward the last
+      published rate; never use a future rate.
+    missing_prior_rate: "Do not silently substitute a future rate; quarantine or leave conversion unavailable pending owner-approved handling."
+    pending: "Quote direction, base currency, precision, and maximum acceptable staleness must be approved with the FX schema."
+
+reference_entities:
+  city_coordinates:
+    source: synthetic_static_reference
+    status: pending_city_list_approval
+    grain: one_row_per_country_city
+    primary_key: [country, city]
+    columns:
+      - { name: country, type: STRING, nullable: false }
+      - { name: city, type: STRING, nullable: false }
+      - { name: latitude, type: "DECIMAL(9,6)", nullable: false }
+      - { name: longitude, type: "DECIMAL(9,6)", nullable: false }
+      - { name: timezone, type: STRING, nullable: false }
+    quality_rules:
+      - "Every store country/city must map to exactly one coordinate row."
+      - "Latitude must be between -90 and 90; longitude must be between -180 and 180."
+      - "The allowed city list and coordinate source must be approved before weather ingestion."
+
 derived_tables:
   inventory_current:
     layer: silver
-    source: cdc_change_record
+    source: inventory_cdc_change_record
     grain: one_current_state_per_product_store_key_including_tombstones
     primary_key:
       - product_id
@@ -244,12 +293,17 @@ derived_tables:
       - { name: quantity_on_hand, type: "DECIMAL(18,3)", nullable: false, constraint: ">= 0" }
     rules:
       - "Build each snapshot as-of its configured cutoff using source CDC events."
-      - "Include zero-quantity rows for valid product-store assortment pairs."
-      - "Do not create rows for deleted or out-of-assortment product-store pairs after their effective deletion."
-      - "Do not interpret a missing row as zero; missing means unavailable, deleted, or not in assortment and must be resolved from the assortment/source rules."
+      - "A product-store pair is in the assortment at cutoff C when it has an initial I event and its highest-seq event with ts <= C is not D."
+      - "The generator defines the valid assortment pairs and must emit one initial I event with seq = 1 for every such pair, including pairs whose initial quantity is zero."
+      - "Include zero-quantity rows for valid assortment pairs whose latest event as of C is I or U."
+      - "Do not create a row for a pair whose first I occurs after C, or whose latest event as of C is D."
+      - "A later I after a D reintroduces the pair from that event's effective timestamp onward."
+      - "A missing row is not zero; it means the pair is not yet introduced or is deleted as of the cutoff."
       - "quantity_on_hand is semi-additive: do not sum it across snapshot_date."
       - "Snapshot schema is independent of whether runtime frequency is weekly or daily."
+      - "Partition fact_inventory_snapshot by snapshot_date."
       - "Rebuild a complete affected snapshot_date partition on late-arriving events; the write must be idempotent."
+      - "For replaceWhere(snapshot_date = X), assert every output row has snapshot_date = X before writing; never overwrite other snapshot_date partitions."
 
 # Not yet defined in this contract: POS sales, online events, FX rates, weather,
 # purchase orders, sales facts, other dimensions, and their respective grains/keys.
