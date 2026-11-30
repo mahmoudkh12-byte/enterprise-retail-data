@@ -5,7 +5,7 @@
 Status: Draft, pending owner review.
 
 - Rename the inventory-specific CDC entity to `inventory_cdc_change_record`.
-- Require one initial `I` event with `seq = 1` for every generator-defined valid product-store assortment pair before the observation window; zero initial quantity is valid.
+- Require one pre-window initial `I` event with `seq = 1` for every baseline-assortment pair. A pair introduced during the window starts with its first `I`, `seq = 1`, at its effective introduction time; zero initial quantity is valid.
 - Define assortment membership from the latest valid CDC event as of each cutoff; no separate Phase 1 assortment matrix is maintained.
 - Clarify that sequence values are unique per product-store key, arrival order is unconstrained, and sequence gaps are allowed.
 - Require `ts` to be non-decreasing when events are ordered by `seq` within a key; timestamp regressions are quarantined.
