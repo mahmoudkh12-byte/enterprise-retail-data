@@ -39,14 +39,21 @@ A decision is final only when its status is marked **Accepted** and its owner/re
 - **Open items:** Determine the initial serving approach, estimate expected query workload and cost, and define the evidence required before enabling a Dedicated SQL Pool.
 - **Constraint:** No paid SQL compute should be enabled without explicit cost review. Stop the pool when it is not required.
 
-## ADR-003: ERP CDC processing semantics
+## ADR-003: ERP inventory CDC processing semantics
 
-- **Status:** Proposed
+- **Status:** Accepted
+- **Date:** 2026-11-30
 - **Owner:** Mahmoud
-- **Context:** The Data Flow diagram shows ERP Master Data + CDC feeding the CDC Capture ingestion path.
-- **Decision:** The architecture reserves a dedicated CDC ingestion path; detailed processing semantics remain to be agreed.
-- **Open items:** Define the ordering key, duplicate/replay behavior, transaction boundaries, delete representation, and how the latest valid state is reconstructed.
-- **Constraint:** Silver and Gold results must be deterministic when a batch is replayed.
+- **Context:** ERP inventory changes feed the CDC Capture path. Events may arrive late or be replayed, so event arrival order and event timestamps cannot safely determine the current state.
+- **Decision:**
+  - Preserve the source CDC event stream append-only in Bronze as the replayable event history.
+  - Use `cdc_change_record` with operation codes `I`, `U`, and `D`. Insert and update events carry a full after-image for `quantity_on_hand`; delete events carry no quantity after-image.
+  - Order changes by `seq` within each `(product_id, store_id)` key. `ts` is event-time metadata, not the ordering key.
+  - Apply an event only when `source.seq > target.last_seq`. The same key and sequence with the same payload is a replay/duplicate; a conflicting payload is quarantined.
+  - Keep Silver processing deterministic and idempotent under replay.
+- **Consequences:** Bronze retains the auditable change history. Current state is reconstructed from the highest valid sequence per product-store key. Older late-arriving events cannot overwrite newer state.
+- **Validation evidence:** Contract-level rules are recorded in `contracts/data_contract.yaml`. Runtime tests for out-of-order arrival, duplicate replay, and conflicting duplicate payloads remain required before implementation is considered complete.
+- **Constraint:** Do not apply destructive retention or aggressive `VACUUM` to Bronze event history without an approved retention and recovery policy.
 
 ## ADR-004: POS daily CSV ingestion and sales measures
 
@@ -89,3 +96,36 @@ A decision is final only when its status is marked **Accepted** and its owner/re
 - **Decision:** Preserve the entities and relationships represented in the supplied Star Schema image as the current design baseline. Do not silently rename or remove tables based only on assumptions.
 - **Open items:** Confirm the grain of every fact table, especially the distinction between FactOrderLines and FactSales; define the exact meaning and unit of Discount; and confirm whether sales measures need an explicit currency reference.
 - **Constraint:** Do not treat the Star Schema as implementation-ready until grains, keys, measure definitions, and relationship cardinalities are confirmed.
+
+
+## ADR-009: Inventory current-state tombstone handling
+
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Owner:** Mahmoud; reviewed by the project lead
+- **Context:** Physically removing a deleted product-store key from Silver would remove the sequence watermark. A late older update could then be interpreted as a new insert and resurrect the deleted key.
+- **Decision:**
+  - Retain the key in Silver with `is_deleted = true` and its highest applied `last_seq`.
+  - Treat `is_deleted` and `last_seq` as Silver-managed processing columns, not source columns in `cdc_change_record`.
+  - Expose active current inventory through a consumer-facing view filtered to `is_deleted = false`.
+  - Keep the original delete event in Bronze; do not confuse this row-level CDC tombstone with Delta Lake file tombstones or transaction-log cleanup.
+- **Consequences:** Late older events fail the `source.seq > target.last_seq` condition and cannot resurrect deleted keys. Reconciliation compares active Silver state with the source-derived state at the same watermark/cutoff.
+- **Validation evidence:** The contract defines the Silver columns and apply condition. A runtime test must apply delete sequence 110, then late update sequence 105, and verify that the key remains deleted.
+- **Alternative not selected:** Physically delete from the current-state table and maintain a separate `deleted_keys` table. This adds another state store and more merge/reconciliation logic.
+
+## ADR-010: Inventory periodic snapshot construction
+
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Owner:** Mahmoud; reviewed by the project lead
+- **Context:** Inventory reporting needs historical as-of balances, while the source ERP state changes throughout the day. A periodic snapshot is a derived analytical output, not a replacement for the CDC event history or current state.
+- **Decision:**
+  - Start Phase 1 with weekly inventory snapshots. Keep the frequency as a runtime configuration parameter so it can change to daily without changing the snapshot schema or data contract.
+  - Use Sunday 23:59:59 UTC as the Phase 1 weekly cutoff.
+  - Build each snapshot as-of its cutoff from the CDC history, selecting the highest valid `seq` for each product-store key among events effective by that cutoff.
+  - Include zero-quantity rows for valid product-store assortment pairs. Do not create post-delete snapshot rows for deleted pairs; a missing row is not interchangeable with a zero balance.
+  - Make snapshot generation idempotent by replacing the complete affected `snapshot_date` partition (for example, with Delta `replaceWhere`). Late-arriving events effective before a cutoff trigger a rebuild of the affected snapshot partition.
+  - Keep the snapshot schema stable across weekly and daily frequencies; `snapshot_date` remains part of its grain.
+- **Consequences:** Historical snapshots can be safely rerun, and late data can correct affected historical partitions. The exact number of snapshots in a 90-day window depends on the window boundaries and the weekly schedule; 13 snapshots is an assumption, not a universal fixed count.
+- **Validation evidence:** The contract defines the snapshot grain and quality rules. Runtime tests must cover repeat execution, late-arriving events, zero balances, deletes, and reconciliation at a common cutoff.
+- **Alternative not selected:** Store weekly snapshots as the only inventory history. This would lose intraperiod changes and prevent reliable reconstruction at arbitrary cutoffs.
