@@ -32,6 +32,24 @@ class GeneratorContractTests(unittest.TestCase):
             self.assertGreaterEqual(summary["water_named_products"], 1)
             self.assertTrue(all(count == 2 for count in summary["stores_per_city"].values()))
 
+    def test_same_seed_produces_identical_outputs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            first = root / "first"
+            second = root / "second"
+            generate(self.contract, first, 77)
+            generate(self.contract, second, 77)
+            relative_files = [
+                "master/products.csv", "master/stores.csv", "master/customers.csv",
+                "inventory/baseline_cdc_events.csv", "inventory/messy_cdc_events.csv",
+                "inventory/inventory_ground_truth.csv",
+                "inventory/quarantined_test_events.csv",
+                "inventory/inventory_cdc_test_scenarios.csv",
+                "generation_summary.json",
+            ]
+            for relative in relative_files:
+                self.assertEqual((first / relative).read_bytes(), (second / relative).read_bytes())
+
     def test_sequence_gap_metric(self):
         events = [
             {"product_id": "P1", "store_id": "S1", "seq": 1},
