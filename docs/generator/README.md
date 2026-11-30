@@ -16,7 +16,7 @@ pip install -r requirements-generator.txt
 From the repository root:
 
 ```bash
-python -m src.generator.generate_phase1 --contract contracts/data_contract.yaml --output-dir output/phase1 --seed 20261130
+python -m src.generator.generate_phase1 --contract contracts/data_contract.yaml --output-dir local_data/phase1 --seed 20261130
 ```
 
 Generated files are local outputs and should not be committed:
