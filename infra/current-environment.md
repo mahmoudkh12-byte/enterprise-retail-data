@@ -16,7 +16,7 @@ This page records the environment details confirmed during setup. Re-check live 
 
 - Containers: raw, curated, delta.
 - Raw source directories: erp, fx, online, pos, weather.
-- Delta directories: bronze, silver, gold.
+- Delta directories: **not verified in the current review session**. The expected logical layout is bronze, silver, and gold under the delta container; do not treat those directories as observed until the live ADLS listing confirms them.
 - Curated is intentionally reserved for published/exported outputs when needed.
 
 Do not remove Synapse-managed folders under Raw. Do not duplicate Delta tables into Curated without an explicit publishing requirement.
