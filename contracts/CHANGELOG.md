@@ -12,7 +12,10 @@ Status: Draft, pending owner review.
 - Fix the Phase 1 90-day window to `[2026-09-01, 2026-11-30)`, with 13 Sunday cutoffs from `2026-09-06` through `2026-11-29`.
 - Define snapshot partitioning by `snapshot_date` and require row-level validation before `replaceWhere`.
 - Define FX as-of lookup: use the latest rate on or before the sale date; do not use future rates for weekends or holidays.
-- Add a city-coordinate reference contract for weather joins; the allowed city list remains pending approval.
+- Approve ten Egypt city-centre coordinate references (two stores per city) for Phase 1 weather joins; all use Africa/Cairo, while event timestamps remain UTC.
+- Specify local Python deterministic generation, independent state-based inventory ground truth, clean and messy delivery variants, quarantined invalid test inputs, and a Pandas replay self-check.
+- Require at least one generated product name containing Water for the weather-related product rule.
+- Define a monitoring metric for allowed sequence gaps; gaps remain non-quarantining.
 - Restore the synthetic product catalog rule `unit_price > unit_cost`; realized sales margin may still be negative after discounts/promotions.
 
 ## 0.2.0
