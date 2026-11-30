@@ -183,7 +183,7 @@ source_entities:
       - { name: op, type: STRING, nullable: false, allowed_values: [I, U, D] }
       - { name: seq, type: BIGINT, nullable: false, description: "Monotonically increasing sequence per (product_id, store_id)." }
       - { name: ts, type: TIMESTAMP, nullable: false, timezone: UTC, description: "Source event time; not the ordering key." }
-      - { name: quantity_on_hand, type: "DECIMAL(18,3)", nullable: conditional, description: "Full after-image for I/U; null for D." }
+      - { name: quantity_on_hand, type: "DECIMAL(18,3)", nullable: true, required_when: "op in [I, U]", description: "Full after-image for I/U; must be null for D." }
     operation_semantics:
       I: "Insert a product-store inventory state. quantity_on_hand is required and must be >= 0."
       U: "Replace the product-store inventory state with the full after-image. quantity_on_hand is required and must be >= 0."
@@ -231,7 +231,7 @@ derived_tables:
 
   fact_inventory_snapshot:
     layer: gold
-    source: inventory_current_reconstructed_as_of_cutoff
+    source: cdc_change_record
     grain: one_row_per_snapshot_date_product_store
     primary_key:
       - snapshot_date
