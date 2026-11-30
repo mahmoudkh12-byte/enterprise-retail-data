@@ -10,9 +10,6 @@ This document records active implementation ownership for the current project pl
 | Wedad | Streaming, Lakehouse & Quality | Shared Spark/Delta utilities, online-event streaming, event-time handling, watermarks/windows/sessions, checkpoints and restart behavior, Silver/Gold processing, quality gates and quarantine, quality evidence, and Delta maintenance. |
 | Habiba | dbt, KPIs & Analytics | Online-event simulator and handoff to Wedad, dbt-synapse, staging/intermediate/marts, dimensional model, KPIs, snapshots, macros, tests, exposures, documentation, and lineage. |
 
-## Team availability
-Ahmed and Hamed remain team members. Their previous implementation assignments are not active in the current delivery plan because of availability constraints. Reassign their former tasks to the active owners above; do not remove required source entities or tables merely because an earlier assignee is unavailable.
-
 ## Key handoffs
 1. Mahmoud defines platform conventions, source expectations, access, and new contract boundaries.
 2. Eman lands POS, FX, and weather data and coordinates ingestion conventions with Mahmoud.
