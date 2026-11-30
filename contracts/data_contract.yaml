@@ -53,12 +53,19 @@ dataset_profile:
         - messy_cdc_events
         - inventory_ground_truth
         - quarantined_test_events
+        - inventory_cdc_test_scenarios
       ground_truth_rule: >-
         Maintain an authoritative in-memory product-store inventory state and
         update it directly as business changes are generated. Emit each CDC event
         from the corresponding state transition. Persist the final state as a
         separate ground-truth artifact; do not derive it by replaying or sorting
         the generated CDC event file.
+      injected_cdc_scenarios:
+        - "D seq=110 followed by late U seq=105; the delete must remain effective."
+        - "Same-payload duplicate replay; state must remain unchanged."
+        - "Conflicting payload for the same key and seq; quarantine the conflict."
+        - "Timestamp regression as seq increases; quarantine the regressing event."
+        - "D followed by a higher-seq I; the pair is reintroduced."
       dataset_variants:
         baseline: "Valid events in deterministic source sequence order, without injected delivery duplicates."
         messy: "Same logical valid event set and same expected final state as baseline, but with same-payload duplicates, out-of-order arrival, and delayed delivery injected."
