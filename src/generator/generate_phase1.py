@@ -223,6 +223,7 @@ def build_cdc_test_scenarios() -> list[dict[str, Any]]:
         ("timestamp_regression", 2, "P-TS", "S-04", "U", 13, "2026-11-02T10:00:00Z", "8.000", "timestamp regression quarantined"),
         ("reinsert_after_delete", 1, "P-REINSERT", "S-05", "D", 20, "2026-11-04T10:00:00Z", "", "delete tombstone"),
         ("reinsert_after_delete", 2, "P-REINSERT", "S-05", "I", 21, "2026-11-05T10:00:00Z", "22.000", "reinsert restores active state"),
+        ("mid_window_introduction", 1, "P-NEW", "S-06", "I", 1, "2026-10-15T09:00:00Z", "0.000", "first event is I seq=1 at introduction; no earlier event"),
     ]
     return [
         {
