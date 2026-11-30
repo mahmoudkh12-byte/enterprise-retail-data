@@ -322,7 +322,7 @@ reference_entities:
 derived_tables:
   inventory_current:
     layer: silver
-    source: inventory_inventory_cdc_change_record
+    source: inventory_cdc_change_record
     grain: one_current_state_per_product_store_key_including_tombstones
     primary_key:
       - product_id
