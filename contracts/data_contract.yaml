@@ -63,7 +63,7 @@ sources:
     owner: Mahmoud
     ingestion_pattern: change_data_capture
     entities:
-      - cdc_change_record
+      - inventory_cdc_change_record
     status: schema_defined_for_inventory
 
   - name: pos
@@ -177,7 +177,7 @@ source_entities:
       - "Retain inactive customers."
       - "All generated customer records must be synthetic, not real-person data."
 
-  inventory_cdc_change_record:
+  inventory_inventory_cdc_change_record:
     source: erp_cdc
     scope: inventory
     grain: one_change_event_per_product_store_key
@@ -261,7 +261,7 @@ reference_entities:
 derived_tables:
   inventory_current:
     layer: silver
-    source: inventory_cdc_change_record
+    source: inventory_inventory_cdc_change_record
     grain: one_current_state_per_product_store_key_including_tombstones
     primary_key:
       - product_id
@@ -280,8 +280,9 @@ derived_tables:
 
   fact_inventory_snapshot:
     layer: gold
-    source: cdc_change_record
+    source: inventory_cdc_change_record
     grain: one_row_per_snapshot_date_product_store
+    partition_by: [snapshot_date]
     primary_key:
       - snapshot_date
       - product_id
