@@ -309,7 +309,7 @@ def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate deterministic Phase 1 synthetic retail data.")
     parser.add_argument("--contract", type=Path, default=Path("contracts/data_contract.yaml"))
-    parser.add_argument("--output-dir", type=Path, default=Path("output/phase1"))
+    parser.add_argument("--output-dir", type=Path, default=Path("local_data/phase1"))
     parser.add_argument("--seed", type=int, default=20261130)
     args = parser.parse_args()
     print(json.dumps(generate(args.contract, args.output_dir, args.seed), indent=2))
