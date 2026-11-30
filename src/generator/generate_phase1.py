@@ -190,6 +190,10 @@ def build_messy_delivery(events: list[dict[str, Any]], rng: random.Random) -> li
     for _ in range(duplicate_count):
         delivered.append(dict(rng.choice(events)))
     rng.shuffle(delivered)
+    # Force one pre-window initial event to arrive after later events for the
+    # same key, making a genuine late-arrival case deterministic.
+    late_key_event = next(e for e in events if int(e["seq"]) == 1)
+    delivered.append(dict(late_key_event))
     return delivered
 
 
@@ -204,6 +208,30 @@ def build_quarantine_inputs(events: list[dict[str, Any]]) -> list[dict[str, Any]
     return [
         {**conflict, "test_case": "conflicting_duplicate_payload"},
         {**regression, "test_case": "timestamp_regression"},
+    ]
+
+
+def build_cdc_test_scenarios() -> list[dict[str, Any]]:
+    scenarios = [
+        ("late_update_after_delete", 1, "P-LATE", "S-01", "D", 110, "2026-11-02T12:00:00Z", "", "valid_late_event; deleted state must remain"),
+        ("late_update_after_delete", 2, "P-LATE", "S-01", "U", 105, "2026-11-01T12:00:00Z", "15.000", "valid_late_event; rejected by seq watermark"),
+        ("duplicate_replay", 1, "P-DUP", "S-02", "U", 12, "2026-11-03T10:00:00Z", "7.000", "same-payload duplicate is idempotent"),
+        ("duplicate_replay", 2, "P-DUP", "S-02", "U", 12, "2026-11-03T10:00:00Z", "7.000", "same-payload duplicate is idempotent"),
+        ("conflicting_duplicate", 1, "P-CONFLICT", "S-03", "U", 12, "2026-11-03T10:00:00Z", "7.000", "first payload accepted"),
+        ("conflicting_duplicate", 2, "P-CONFLICT", "S-03", "U", 12, "2026-11-03T10:00:00Z", "8.000", "conflicting payload quarantined"),
+        ("timestamp_regression", 1, "P-TS", "S-04", "U", 12, "2026-11-03T10:00:00Z", "7.000", "valid event"),
+        ("timestamp_regression", 2, "P-TS", "S-04", "U", 13, "2026-11-02T10:00:00Z", "8.000", "timestamp regression quarantined"),
+        ("reinsert_after_delete", 1, "P-REINSERT", "S-05", "D", 20, "2026-11-04T10:00:00Z", "", "delete tombstone"),
+        ("reinsert_after_delete", 2, "P-REINSERT", "S-05", "I", 21, "2026-11-05T10:00:00Z", "22.000", "reinsert restores active state"),
+    ]
+    return [
+        {
+            "scenario_id": row[0], "arrival_order": row[1],
+            "product_id": row[2], "store_id": row[3], "op": row[4],
+            "seq": row[5], "ts": row[6], "quantity_on_hand": row[7],
+            "expected_behavior": row[8],
+        }
+        for row in scenarios
     ]
 
 
@@ -239,6 +267,7 @@ def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]
     baseline, truth = generate_inventory(rng, products, stores)
     messy = build_messy_delivery(baseline, rng)
     quarantine = build_quarantine_inputs(baseline)
+    test_scenarios = build_cdc_test_scenarios()
 
     replayed = pandas_replay(baseline)
     if replayed != truth:
@@ -256,6 +285,8 @@ def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]
               ["product_id", "store_id", "quantity_on_hand", "is_deleted", "last_seq"])
     write_csv(output_dir / "inventory" / "quarantined_test_events.csv", quarantine,
               CDC_FIELDS + ["test_case"])
+    write_csv(output_dir / "inventory" / "inventory_cdc_test_scenarios.csv", test_scenarios,
+              ["scenario_id", "arrival_order"] + CDC_FIELDS + ["expected_behavior"])
 
     summary = {
         "contract_version": contract["contract"]["version"],
@@ -263,6 +294,7 @@ def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]
         "products": len(products), "stores": len(stores), "customers": len(customers),
         "baseline_events": len(baseline), "messy_deliveries": len(messy),
         "ground_truth_keys": len(truth), "quarantine_fixtures": len(quarantine),
+        "explicit_cdc_test_scenario_rows": len(test_scenarios),
         "sequence_gaps": count_sequence_gaps(baseline),
         "water_named_products": sum("water" in p["product_name"].lower() for p in products),
         "stores_per_city": {row["city"]: sum(s["city"] == row["city"] for s in stores) for row in cities},
