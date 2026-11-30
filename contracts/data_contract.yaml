@@ -1,0 +1,256 @@
+# Enterprise Retail Data Platform — Data Contract
+# Review candidate. Do not treat as implementation-complete until owner review and PR approval.
+
+contract:
+  name: enterprise_retail_data_platform
+  version: "0.2.0"
+  status: draft
+  description: >-
+    Canonical project-defined synthetic retail data contract. Source schemas
+    below describe the agreed simulation contract, not a vendor-specific ERP schema.
+  conventions:
+    naming: snake_case
+    timestamp_timezone: UTC
+    date_format: "YYYY-MM-DD"
+    identifiers: STRING
+    decimal_money_precision: "DECIMAL(12,2)"
+    nullable_fields_must_be_explicit: true
+
+dataset_profile:
+  phase_1:
+    data_generation: synthetic
+    observation_window_days: 90
+    products: 500
+    stores: 20
+    customers: 10000
+    currencies:
+      - EGP
+      - USD
+      - EUR
+    inventory_current_expected_combinations:
+      value: 10000
+      assumption: "Full 500-product × 20-store assortment; revise if assortment coverage is sparse."
+    inventory_snapshot_rows:
+      formula: "500 products × 20 stores × actual_snapshot_count"
+      note: >-
+        The actual snapshot count depends on the configured 90-day window boundaries
+        and weekly schedule. 130000 rows assumes exactly 13 snapshots and full
+        product-store coverage; it is not a fixed contract guarantee.
+
+ownership:
+  platform_source_systems: Mahmoud
+  ingestion_orchestration: Eman
+  streaming_lakehouse_quality: Wedad
+  dbt_kpis_analytics: Habiba
+
+sources:
+  - name: erp_master
+    owner: Mahmoud
+    ingestion_pattern: batch
+    entities:
+      - products
+      - stores
+      - customers
+    status: schema_defined
+
+  - name: erp_cdc
+    owner: Mahmoud
+    ingestion_pattern: change_data_capture
+    entities:
+      - cdc_change_record
+    status: schema_defined_for_inventory
+
+  - name: pos
+    owner: Eman
+    ingestion_pattern: batch
+    entities: []
+    status: pending_definition
+
+  - name: fx_api
+    owner: Eman
+    ingestion_pattern: scheduled_api
+    entities: []
+    status: pending_definition
+
+  - name: weather_api
+    owner: Eman
+    ingestion_pattern: scheduled_api
+    entities: []
+    status: pending_definition
+
+  - name: online_events
+    simulator_owner: Habiba
+    streaming_owner: Wedad
+    ingestion_pattern: streaming
+    entities: []
+    status: pending_definition
+
+source_entities:
+  products:
+    source: erp_master
+    grain: one_row_per_product
+    primary_key:
+      - product_id
+    columns:
+      - { name: product_id, type: STRING, nullable: false, unique: true }
+      - { name: sku, type: STRING, nullable: false, unique: true }
+      - { name: product_name, type: STRING, nullable: false }
+      - { name: description, type: STRING, nullable: true }
+      - { name: category, type: STRING, nullable: false }
+      - { name: subcategory, type: STRING, nullable: true }
+      - { name: brand, type: STRING, nullable: true }
+      - { name: unit_price, type: "DECIMAL(12,2)", nullable: false, currency: EGP, constraint: "> 0" }
+      - { name: unit_cost, type: "DECIMAL(12,2)", nullable: false, currency: EGP, constraint: ">= 0" }
+      - { name: currency_code, type: STRING, nullable: false, allowed_values: [EGP] }
+      - { name: unit_of_measure, type: STRING, nullable: false }
+      - { name: is_active, type: BOOLEAN, nullable: false }
+      - { name: created_at, type: TIMESTAMP, nullable: false, timezone: UTC }
+      - { name: updated_at, type: TIMESTAMP, nullable: false, timezone: UTC }
+    quality_rules:
+      - "product_id is unique and non-null."
+      - "sku is unique and non-null."
+      - "updated_at >= created_at."
+      - "Inactive products are retained; do not physically remove them from master history."
+
+  stores:
+    source: erp_master
+    grain: one_row_per_sales_outlet
+    primary_key:
+      - store_id
+    columns:
+      - { name: store_id, type: STRING, nullable: false, unique: true }
+      - { name: store_code, type: STRING, nullable: false, unique: true }
+      - { name: store_name, type: STRING, nullable: false }
+      - { name: store_type, type: STRING, nullable: false, allowed_values: [Physical, Online] }
+      - { name: country, type: STRING, nullable: false }
+      - { name: city, type: STRING, nullable: false }
+      - { name: address, type: STRING, nullable: true }
+      - { name: postal_code, type: STRING, nullable: true }
+      - { name: phone, type: STRING, nullable: true }
+      - { name: email, type: STRING, nullable: true }
+      - { name: opening_date, type: DATE, nullable: false }
+      - { name: is_active, type: BOOLEAN, nullable: false }
+      - { name: created_at, type: TIMESTAMP, nullable: false, timezone: UTC }
+      - { name: updated_at, type: TIMESTAMP, nullable: false, timezone: UTC }
+    quality_rules:
+      - "store_id and store_code are unique and non-null."
+      - "store_name, country, and city are non-null."
+      - "updated_at >= created_at."
+      - "Retain inactive outlets."
+      - "Warehouse is not a valid store_type in this contract."
+
+  customers:
+    source: erp_master
+    grain: one_row_per_customer
+    primary_key:
+      - customer_id
+    columns:
+      - { name: customer_id, type: STRING, nullable: false, unique: true }
+      - { name: customer_code, type: STRING, nullable: false, unique: true }
+      - { name: first_name, type: STRING, nullable: false }
+      - { name: last_name, type: STRING, nullable: false }
+      - { name: email, type: STRING, nullable: true, unique: false }
+      - { name: phone, type: STRING, nullable: false, format: text }
+      - { name: gender, type: STRING, nullable: true }
+      - { name: date_of_birth, type: DATE, nullable: true, constraint: "not in the future" }
+      - { name: country, type: STRING, nullable: false }
+      - { name: city, type: STRING, nullable: false }
+      - { name: address, type: STRING, nullable: true }
+      - { name: registration_date, type: DATE, nullable: false }
+      - { name: is_active, type: BOOLEAN, nullable: false }
+      - { name: created_at, type: TIMESTAMP, nullable: false, timezone: UTC }
+      - { name: updated_at, type: TIMESTAMP, nullable: false, timezone: UTC }
+    quality_rules:
+      - "customer_id and customer_code are unique and non-null."
+      - "Email is not required to be unique; validate format when present."
+      - "Phone is stored as text to preserve leading zeroes and country codes."
+      - "registration_date <= DATE(created_at)."
+      - "updated_at >= created_at."
+      - "Retain inactive customers."
+      - "All generated customer records must be synthetic, not real-person data."
+
+  cdc_change_record:
+    source: erp_cdc
+    scope: inventory
+    grain: one_change_event_per_product_store_key
+    primary_key:
+      - product_id
+      - store_id
+      - seq
+    columns:
+      - { name: product_id, type: STRING, nullable: false }
+      - { name: store_id, type: STRING, nullable: false }
+      - { name: op, type: STRING, nullable: false, allowed_values: [I, U, D] }
+      - { name: seq, type: BIGINT, nullable: false, description: "Monotonically increasing sequence per (product_id, store_id)." }
+      - { name: ts, type: TIMESTAMP, nullable: false, timezone: UTC, description: "Source event time; not the ordering key." }
+      - { name: quantity_on_hand, type: "DECIMAL(18,3)", nullable: conditional, description: "Full after-image for I/U; null for D." }
+    operation_semantics:
+      I: "Insert a product-store inventory state. quantity_on_hand is required and must be >= 0."
+      U: "Replace the product-store inventory state with the full after-image. quantity_on_hand is required and must be >= 0."
+      D: "Delete the product-store inventory state. quantity_on_hand must be null; preserve the event in Bronze."
+    ordering_and_replay:
+      ordering_key: seq
+      ordering_scope: [product_id, store_id]
+      apply_condition: "source.seq > target.last_seq"
+      duplicate_policy: >-
+        The same (product_id, store_id, seq) with the same payload is a duplicate
+        and must not change state. The same key and seq with conflicting payloads
+        must be quarantined for investigation.
+      late_event_policy: >-
+        An older sequence arriving after a newer sequence must not overwrite the
+        current state. Late events that affect a historical snapshot cutoff require
+        rebuilding the affected snapshot partition.
+      idempotency: >-
+        Replaying the same CDC event set must produce the same Silver current state.
+    quality_rules:
+      - "product_id and store_id must reference known master records."
+      - "seq must be non-null and strictly increasing per product-store key."
+      - "ts is event-time metadata and must not replace seq for ordering."
+      - "quantity_on_hand must be >= 0 for I and U."
+      - "A D event must not carry a quantity after-image."
+
+derived_tables:
+  inventory_current:
+    layer: silver
+    source: cdc_change_record
+    grain: one_current_state_per_product_store_key_including_tombstones
+    primary_key:
+      - product_id
+      - store_id
+    columns:
+      - { name: product_id, type: STRING, nullable: false }
+      - { name: store_id, type: STRING, nullable: false }
+      - { name: quantity_on_hand, type: "DECIMAL(18,3)", nullable: true, description: "Null when is_deleted is true." }
+      - { name: is_deleted, type: BOOLEAN, nullable: false, description: "Silver-managed tombstone flag; not a source CDC column." }
+      - { name: last_seq, type: BIGINT, nullable: false, description: "Highest applied source sequence; Silver-managed, not a source CDC column." }
+    rules:
+      - "Keep tombstone rows in Silver to prevent late older events from resurrecting deleted keys."
+      - "The consumer-facing current inventory view filters is_deleted = false."
+      - "Do not physically delete the Silver key while its tombstone is needed for ordering protection."
+      - "Reconciliation compares active current state only (is_deleted = false) at the same source watermark/cutoff."
+
+  fact_inventory_snapshot:
+    layer: gold
+    source: inventory_current_reconstructed_as_of_cutoff
+    grain: one_row_per_snapshot_date_product_store
+    primary_key:
+      - snapshot_date
+      - product_id
+      - store_id
+    columns:
+      - { name: snapshot_date, type: DATE, nullable: false }
+      - { name: product_id, type: STRING, nullable: false }
+      - { name: store_id, type: STRING, nullable: false }
+      - { name: quantity_on_hand, type: "DECIMAL(18,3)", nullable: false, constraint: ">= 0" }
+    rules:
+      - "Build each snapshot as-of its configured cutoff using source CDC events."
+      - "Include zero-quantity rows for valid product-store assortment pairs."
+      - "Do not create rows for deleted or out-of-assortment product-store pairs after their effective deletion."
+      - "Do not interpret a missing row as zero; missing means unavailable, deleted, or not in assortment and must be resolved from the assortment/source rules."
+      - "quantity_on_hand is semi-additive: do not sum it across snapshot_date."
+      - "Snapshot schema is independent of whether runtime frequency is weekly or daily."
+      - "Rebuild a complete affected snapshot_date partition on late-arriving events; the write must be idempotent."
+
+# Not yet defined in this contract: POS sales, online events, FX rates, weather,
+# purchase orders, sales facts, other dimensions, and their respective grains/keys.
+# Add them only after their owners approve the schemas and business rules.
