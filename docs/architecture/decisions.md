@@ -140,12 +140,13 @@ A decision is final only when its status is marked **Accepted** and its owner/re
 - **Owner:** Mahmoud
 - **Context:** A missing product-store CDC key is ambiguous unless the platform can distinguish a pair that is not sold by a store from a valid pair that has not yet emitted an event. A separate assortment matrix would introduce another source of truth that could disagree with inventory CDC.
 - **Decision:**
-  - The generator defines the valid product-store assortment pairs.
-  - Before the Phase 1 observation window, the initial load emits exactly one `I` event with `seq = 1` for every valid pair, including pairs whose initial quantity is zero.
-  - At cutoff `C`, a pair belongs to the assortment when it has an initial `I` and the highest-sequence valid event with `ts <= C` is not `D`.
+  - The generator defines the baseline assortment at the start of the observation window and any later valid product-store introductions.
+  - Before the Phase 1 observation window, the initial load emits exactly one `I` event with `seq = 1` for every baseline pair, including pairs whose initial quantity is zero.
+  - A pair first introduced during the observation window has no event before its introduction; its first event is `I` with `seq = 1` at the effective introduction timestamp. This supports the same per-key sequence rule without inventing a pre-window row.
+  - At cutoff `C`, a pair belongs to the assortment when it has an `I` or `U` event with `ts <= C` and the highest-sequence valid event with `ts <= C` is not `D`.
   - A pair whose first `I` occurs after `C` has no row in that snapshot. A pair whose latest event as of `C` is `D` has no row. A later `I` with a higher sequence reintroduces the pair from its event timestamp onward.
-  - Do not create a separate assortment matrix for Phase 1; the initial CDC event is the membership record.
+  - Do not create a separate assortment matrix for Phase 1; the first CDC `I` event is the membership record.
 - **Consequences:** Zero stock is represented by a row with `quantity_on_hand = 0`; out-of-assortment, not-yet-introduced, and deleted pairs do not become false zero-stock observations.
-- **Validation evidence:** Generator tests must prove one initial `I` per valid pair, no events for invalid pairs, and correct snapshot membership before/after introduction, deletion, and reintroduction. Runtime evidence remains pending.
-- **Risk:** If the generator omits a valid pair's initial `I`, the platform cannot distinguish that omission from an out-of-assortment pair. The generator's coverage test is therefore a release blocker.
+- **Validation evidence:** Generator tests must prove one pre-window initial `I` for every baseline pair, one first `I` at seq 1 for every mid-window introduction, no events for invalid pairs, and correct snapshot membership before/after introduction, deletion, and reintroduction. Runtime evidence remains pending.
+- **Risk:** If the generator omits a baseline pair's initial `I` or a planned mid-window introduction, the platform cannot distinguish that omission from an out-of-assortment pair. The generator's coverage test is therefore a release blocker.
 - **Alternative not selected:** A separately maintained assortment table. It creates a second source of truth and requires independent synchronization and reconciliation.
