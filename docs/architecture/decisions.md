@@ -150,3 +150,43 @@ A decision is final only when its status is marked **Accepted** and its owner/re
 - **Validation evidence:** Generator tests must prove one pre-window initial `I` for every baseline pair, one first `I` at seq 1 for every mid-window introduction, no events for invalid pairs, and correct snapshot membership before/after introduction, deletion, and reintroduction. Runtime evidence remains pending.
 - **Risk:** If the generator omits a baseline pair's initial `I` or a planned mid-window introduction, the platform cannot distinguish that omission from an out-of-assortment pair. The generator's coverage test is therefore a release blocker.
 - **Alternative not selected:** A separately maintained assortment table. It creates a second source of truth and requires independent synchronization and reconciliation.
+
+
+## ADR-012: Keep the existing cross-region Synapse and ADLS deployment for Phase 1
+
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Owner:** Mahmoud
+- **Context:** The existing ADLS Gen2 storage account is in Spain Central while the Synapse workspace is in France Central. The workspace was created with the storage account as its primary storage. Changing that primary storage would require recreating the workspace, and a prior attempt to provision in an alternative region encountered subscription policy restrictions.
+- **Decision:** Keep the current Storage and Synapse resources in their existing regions for Phase 1. Do not migrate storage or recreate the workspace solely to align regions.
+- **Rationale:** Phase 1 is a small, batch-oriented synthetic workload with MB-scale outputs. The published cross-region transfer estimate used in planning is approximately USD 0.02/GB for the applicable Europe-to-Europe transfer path; at that rate 1 GB is about USD 0.02, 10 GB about USD 0.20, and 100 GB about USD 2.00. These are transfer-only estimates, not a complete Azure bill; actual billing must be checked against the subscription's applicable pricing and usage.
+- **Consequences:** Accept potentially higher latency and small transfer charges in Phase 1. Reassess before Phase 2 if measured data volume, transfer frequency, or job latency becomes material. Do not assume a 1000× data increase automatically preserves this decision; measure the actual workload.
+- **Validation evidence:** Existing resource regions are recorded in infra/current-environment.md. Reconfirm live resource configuration and actual usage/cost before Phase 2.
+- **Constraint:** No resource migration or workspace recreation is authorized by this ADR.
+
+## ADR-013: Independently maintained inventory ground truth for generator validation
+
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Owner:** Mahmoud
+- **Context:** A reconciliation result is not meaningful if the expected result is calculated by replaying the same production transformation being tested.
+- **Decision:**
+  - The synthetic generator maintains an authoritative in-memory state keyed by product_id and store_id.
+  - Apply each planned business state transition directly to this state and emit the corresponding CDC event from that transition.
+  - Persist the final state as a separate inventory_ground_truth artifact. Do not calculate it by sorting or replaying the generated event file.
+  - Generate two delivery variants: a clean baseline and a messy delivery variant containing same-payload duplicates, out-of-order arrival, and delayed delivery. Both variants represent the same logical valid event set and must reconcile to the same ground truth.
+  - Keep conflicting duplicate payloads and per-key timestamp regressions in separate quarantine test inputs; they are invalid and must not be applied or included in the ground truth.
+  - As a generator self-check only, replay the valid event set independently with Pandas using the contract's per-key sequence semantics and compare that result with the separately maintained ground truth.
+- **Consequences:** Production Silver reconciliation can compare inventory_current against the independent ground-truth artifact at a common source cutoff. The Pandas replay is a separate generator test and is not substituted for the ground truth.
+- **Validation evidence:** Generator tests must show baseline and messy variants have identical logical final state, duplicate/out-of-order delivery is idempotent, quarantined inputs do not affect expected state, and Pandas self-check matches the independent state.
+- **Constraint:** Do not derive the production expected-state artifact from Silver, Delta MERGE output, or a replay of the production pipeline.
+
+## ADR-014: Measure allowed inventory sequence gaps
+
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Owner:** Mahmoud
+- **Context:** Sequence gaps are permitted by ADR-003, but unmeasured gaps can hide incomplete source delivery or generator omissions.
+- **Decision:** Calculate a per-key gap count as max(seq) - count(distinct seq) when every key is required to begin at seq = 1, then sum the per-key values. Report the metric in generator validation and ingestion/reconciliation monitoring. Same-payload duplicate deliveries do not increase the gap count. A gap alone does not quarantine an event.
+- **Consequences:** The platform can distinguish permitted sequence gaps from duplicate delivery and can monitor completeness without incorrectly rejecting valid events.
+- **Validation evidence:** Unit tests must cover contiguous sequences, one or more missing values, duplicate delivery, and a key with only its initial seq = 1.
