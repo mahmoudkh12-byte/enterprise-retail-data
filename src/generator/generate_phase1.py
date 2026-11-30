@@ -16,18 +16,6 @@ UTC = timezone.utc
 WINDOW_START = datetime(2026, 9, 1, tzinfo=UTC)
 WINDOW_END = datetime(2026, 11, 30, tzinfo=UTC)
 INITIAL_TS = datetime(2026, 8, 31, 23, 59, 59, tzinfo=UTC)
-CITY_COORDINATES = [
-    ("Cairo", 30.0444, 31.2357),
-    ("Giza", 30.0131, 31.2089),
-    ("Alexandria", 31.2001, 29.9187),
-    ("Shibin El Kom", 30.5588, 31.0095),
-    ("Tanta", 30.7865, 31.0004),
-    ("Mansoura", 31.0409, 31.3785),
-    ("Port Said", 31.2653, 32.3019),
-    ("Suez", 29.9668, 32.5498),
-    ("Luxor", 25.6872, 32.6396),
-    ("Aswan", 24.0889, 32.8998),
-]
 CDC_FIELDS = ["product_id", "store_id", "op", "seq", "ts", "quantity_on_hand"]
 
 
@@ -52,13 +40,15 @@ def validate_contract(contract_path: Path) -> dict[str, Any]:
     assert contract["dataset_profile"]["phase_1"]["customers"] == 10000
     cities = contract["reference_entities"]["city_coordinates"]["rows"]
     assert len(cities) == 10
-    assert {row["city"] for row in cities} == {row[0] for row in CITY_COORDINATES}
+    assert len({row["city"] for row in cities}) == 10
+    assert all(row["country"] == "Egypt" for row in cities)
     assert all(row["timezone"] == "Africa/Cairo" for row in cities)
+    assert all(-90 <= float(row["latitude"]) <= 90 and -180 <= float(row["longitude"]) <= 180 for row in cities)
     assert contract["dataset_profile"]["phase_1"]["window_end_exclusive"] == "2026-11-30"
     return contract
 
 
-def generate_master_data(rng: random.Random) -> tuple[list[dict], list[dict], list[dict]]:
+def generate_master_data(rng: random.Random, cities: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
     products = []
     categories = [
         ("Beverages", "Bottled Water"),
@@ -89,7 +79,8 @@ def generate_master_data(rng: random.Random) -> tuple[list[dict], list[dict], li
 
     stores = []
     store_no = 1
-    for city, _, _ in CITY_COORDINATES:
+    for city_row in cities:
+        city = city_row['city']
         for local_no in (1, 2):
             created = datetime(2024, 1, 1, tzinfo=UTC) + timedelta(days=store_no * 7)
             stores.append({
@@ -117,7 +108,7 @@ def generate_master_data(rng: random.Random) -> tuple[list[dict], list[dict], li
             "email": f"customer{i:06d}@example.invalid" if i % 7 else "",
             "phone": f"+20{1000000000 + i}", "gender": rng.choice(["Female", "Male", "Other"]),
             "date_of_birth": dob.isoformat(), "country": "Egypt",
-            "city": rng.choice([row[0] for row in CITY_COORDINATES]),
+            "city": rng.choice([row["city"] for row in cities]),
             "address": f"Street {rng.randint(1, 200)}", "registration_date": created_date.isoformat(),
             "is_active": rng.random() > 0.04, "created_at": iso_utc(created), "updated_at": iso_utc(updated),
         })
@@ -243,7 +234,8 @@ def count_sequence_gaps(events: list[dict[str, Any]]) -> int:
 def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]:
     contract = validate_contract(contract_path)
     rng = random.Random(seed)
-    products, stores, customers = generate_master_data(rng)
+    cities = contract["reference_entities"]["city_coordinates"]["rows"]
+    products, stores, customers = generate_master_data(rng, cities)
     baseline, truth = generate_inventory(rng, products, stores)
     messy = build_messy_delivery(baseline, rng)
     quarantine = build_quarantine_inputs(baseline)
@@ -273,7 +265,7 @@ def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]
         "ground_truth_keys": len(truth), "quarantine_fixtures": len(quarantine),
         "sequence_gaps": count_sequence_gaps(baseline),
         "water_named_products": sum("water" in p["product_name"].lower() for p in products),
-        "stores_per_city": {city: sum(s["city"] == city for s in stores) for city, _, _ in CITY_COORDINATES},
+        "stores_per_city": {row["city"]: sum(s["city"] == row["city"] for s in stores) for row in cities},
         "baseline_matches_ground_truth": True,
         "messy_matches_ground_truth": True,
         "ground_truth_method": "direct state transitions; not reconstructed from CDC",
