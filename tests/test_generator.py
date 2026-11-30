@@ -3,7 +3,6 @@ import unittest
 from pathlib import Path
 
 from src.generator.generate_phase1 import (
-    CITY_COORDINATES,
     build_messy_delivery,
     count_sequence_gaps,
     generate,
@@ -19,7 +18,7 @@ class GeneratorContractTests(unittest.TestCase):
     def test_contract_and_city_reference(self):
         contract = validate_contract(self.contract)
         self.assertEqual(contract["contract"]["version"], "0.3.0")
-        self.assertEqual(len(CITY_COORDINATES), 10)
+        self.assertEqual(len(contract['reference_entities']['city_coordinates']['rows']), 10)
 
     def test_generation_is_deterministic_and_reconciles(self):
         with tempfile.TemporaryDirectory() as temp:
