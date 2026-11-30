@@ -13,7 +13,7 @@ Status: Draft, pending owner review.
 - Define snapshot partitioning by `snapshot_date` and require row-level validation before `replaceWhere`.
 - Define FX as-of lookup: use the latest rate on or before the sale date; do not use future rates for weekends or holidays.
 - Add a city-coordinate reference contract for weather joins; the allowed city list remains pending approval.
-- Restore the synthetic product catalog rule `unit_price > unit_cost); realized sales margin may still be negative after discounts/promotions.
+- Restore the synthetic product catalog rule `unit_price > unit_cost`; realized sales margin may still be negative after discounts/promotions.
 
 ## 0.2.0
 
