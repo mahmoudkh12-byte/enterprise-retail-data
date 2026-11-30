@@ -28,11 +28,12 @@ Generated files are local outputs and should not be committed:
 - inventory/messy_cdc_events.csv
 - inventory/inventory_ground_truth.csv
 - inventory/quarantined_test_events.csv
+- inventory/inventory_cdc_test_scenarios.csv
 - generation_summary.json
 
 The ground-truth artifact is maintained from direct in-memory state transitions. It is not calculated by replaying the generated event files. A separate Pandas replay is used only as a generator self-check.
 
-The messy delivery variant contains same-payload duplicates and shuffled arrival order while preserving the same logical event set and expected final state as the baseline. Conflicting duplicate payloads and timestamp regressions are separate invalid fixtures and are excluded from both applied variants and ground truth.
+The messy delivery variant contains same-payload duplicates, a forced late arrival, and shuffled arrival order while preserving the same logical event set and expected final state as the baseline. Conflicting duplicate payloads and timestamp regressions are separate invalid fixtures and are excluded from both applied variants and ground truth.
 
 ## Tests
 
