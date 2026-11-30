@@ -66,7 +66,7 @@ class GeneratorContractTests(unittest.TestCase):
         self.assertEqual([row["seq"] for row in late], [110, 105])
         self.assertEqual({row["scenario_id"] for row in scenarios}, {
             "late_update_after_delete", "duplicate_replay", "conflicting_duplicate",
-            "timestamp_regression", "reinsert_after_delete",
+            "timestamp_regression", "reinsert_after_delete", "mid_window_introduction",
         })
 
     def test_pandas_replay_ignores_same_payload_duplicate(self):
