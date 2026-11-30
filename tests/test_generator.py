@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from src.generator.generate_phase1 import (
-    build_messy_delivery,
+    build_cdc_test_scenarios,
     count_sequence_gaps,
     generate,
     pandas_replay,
@@ -40,6 +40,16 @@ class GeneratorContractTests(unittest.TestCase):
             {"product_id": "P2", "store_id": "S1", "seq": 1},
         ]
         self.assertEqual(count_sequence_gaps(events), 1)
+
+    def test_explicit_cdc_edge_cases_are_injected(self):
+        scenarios = build_cdc_test_scenarios()
+        late = [row for row in scenarios if row["scenario_id"] == "late_update_after_delete"]
+        self.assertEqual([row["op"] for row in late], ["D", "U"])
+        self.assertEqual([row["seq"] for row in late], [110, 105])
+        self.assertEqual({row["scenario_id"] for row in scenarios}, {
+            "late_update_after_delete", "duplicate_replay", "conflicting_duplicate",
+            "timestamp_regression", "reinsert_after_delete",
+        })
 
     def test_pandas_replay_ignores_same_payload_duplicate(self):
         events = [
