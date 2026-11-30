@@ -47,12 +47,13 @@ A decision is final only when its status is marked **Accepted** and its owner/re
 - **Context:** ERP inventory changes feed the CDC Capture path. Events may arrive late or be replayed, so event arrival order and event timestamps cannot safely determine the current state.
 - **Decision:**
   - Preserve the source CDC event stream append-only in Bronze as the replayable event history.
-  - Use `cdc_change_record` with operation codes `I`, `U`, and `D`. Insert and update events carry a full after-image for `quantity_on_hand`; delete events carry no quantity after-image.
-  - Order changes by `seq` within each `(product_id, store_id)` key. `ts` is event-time metadata, not the ordering key.
+  - Use `inventory_cdc_change_record` with operation codes `I`, `U`, and `D`. Insert and update events carry a full after-image for `quantity_on_hand`; delete events carry no quantity after-image.
+  - `seq` is unique and positive within each `(product_id, store_id)` key. Arrival order is unconstrained; sequence gaps are allowed and are not rejected by themselves.
+  - When events are sorted by `seq` for one key, `ts` must be non-decreasing. A higher sequence with an earlier timestamp is quarantined.
   - Apply an event only when `source.seq > target.last_seq`. The same key and sequence with the same payload is a replay/duplicate; a conflicting payload is quarantined.
   - Keep Silver processing deterministic and idempotent under replay.
 - **Consequences:** Bronze retains the auditable change history. Current state is reconstructed from the highest valid sequence per product-store key. Older late-arriving events cannot overwrite newer state.
-- **Validation evidence:** Contract-level rules are recorded in `contracts/data_contract.yaml`. Runtime tests for out-of-order arrival, duplicate replay, and conflicting duplicate payloads remain required before implementation is considered complete.
+- **Validation evidence:** Contract-level rules are recorded in `contracts/data_contract.yaml`. Runtime tests for out-of-order arrival, timestamp monotonicity, sequence gaps, duplicate replay, and conflicting duplicate payloads remain required before implementation is considered complete.
 - **Constraint:** Do not apply destructive retention or aggressive `VACUUM` to Bronze event history without an approved retention and recovery policy.
 
 ## ADR-004: POS daily CSV ingestion and sales measures
@@ -106,7 +107,7 @@ A decision is final only when its status is marked **Accepted** and its owner/re
 - **Context:** Physically removing a deleted product-store key from Silver would remove the sequence watermark. A late older update could then be interpreted as a new insert and resurrect the deleted key.
 - **Decision:**
   - Retain the key in Silver with `is_deleted = true` and its highest applied `last_seq`.
-  - Treat `is_deleted` and `last_seq` as Silver-managed processing columns, not source columns in `cdc_change_record`.
+  - Treat `is_deleted` and `last_seq` as Silver-managed processing columns, not source columns in `inventory_cdc_change_record`.
   - Expose active current inventory through a consumer-facing view filtered to `is_deleted = false`.
   - Keep the original delete event in Bronze; do not confuse this row-level CDC tombstone with Delta Lake file tombstones or transaction-log cleanup.
 - **Consequences:** Late older events fail the `source.seq > target.last_seq` condition and cannot resurrect deleted keys. Reconciliation compares active Silver state with the source-derived state at the same watermark/cutoff.
@@ -121,11 +122,30 @@ A decision is final only when its status is marked **Accepted** and its owner/re
 - **Context:** Inventory reporting needs historical as-of balances, while the source ERP state changes throughout the day. A periodic snapshot is a derived analytical output, not a replacement for the CDC event history or current state.
 - **Decision:**
   - Start Phase 1 with weekly inventory snapshots. Keep the frequency as a runtime configuration parameter so it can change to daily without changing the snapshot schema or data contract.
+  - Fix the Phase 1 observation window to `[2026-09-01, 2026-11-30)` UTC dates. This produces 13 Sunday snapshot dates, from `2026-09-06` through `2026-11-29`.
   - Use Sunday 23:59:59 UTC as the Phase 1 weekly cutoff.
-  - Build each snapshot as-of its cutoff from the CDC history, selecting the highest valid `seq` for each product-store key among events effective by that cutoff.
-  - Include zero-quantity rows for valid product-store assortment pairs. Do not create post-delete snapshot rows for deleted pairs; a missing row is not interchangeable with a zero balance.
-  - Make snapshot generation idempotent by replacing the complete affected `snapshot_date` partition (for example, with Delta `replaceWhere`). Late-arriving events effective before a cutoff trigger a rebuild of the affected snapshot partition.
-  - Keep the snapshot schema stable across weekly and daily frequencies; `snapshot_date` remains part of its grain.
-- **Consequences:** Historical snapshots can be safely rerun, and late data can correct affected historical partitions. The exact number of snapshots in a 90-day window depends on the window boundaries and the weekly schedule; 13 snapshots is an assumption, not a universal fixed count.
-- **Validation evidence:** The contract defines the snapshot grain and quality rules. Runtime tests must cover repeat execution, late-arriving events, zero balances, deletes, and reconciliation at a common cutoff.
+  - Build each snapshot as-of its cutoff from valid CDC events with `ts <= cutoff`, selecting the highest `seq` for each product-store key. ADR-003's non-decreasing timestamp rule makes the event-time cutoff and sequence ordering consistent.
+  - Apply the assortment membership rule defined in ADR-011. A pair introduced after a cutoff has no row in that snapshot; a deleted pair has no row after its effective delete.
+  - Make snapshot generation idempotent by replacing the complete affected `snapshot_date` partition with Delta `replaceWhere`. Before writing partition `X`, assert every output row has `snapshot_date = X`; no other partition may be overwritten.
+  - Partition `fact_inventory_snapshot` by `snapshot_date` and keep its schema stable across weekly and daily frequencies.
+- **Consequences:** Historical snapshots can be safely rerun, and late data can correct affected historical partitions. The Phase 1 window and 13 Sunday cutoffs are explicit and reproducible.
+- **Validation evidence:** Runtime tests must cover repeat execution, late-arriving events, zero balances, deletes/reinsertions, post-cutoff introductions, partition predicate validation, and reconciliation at a common cutoff.
 - **Alternative not selected:** Store weekly snapshots as the only inventory history. This would lose intraperiod changes and prevent reliable reconstruction at arbitrary cutoffs.
+
+
+## ADR-011: Inventory assortment derived from the CDC initial load
+
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Owner:** Mahmoud
+- **Context:** A missing product-store CDC key is ambiguous unless the platform can distinguish a pair that is not sold by a store from a valid pair that has not yet emitted an event. A separate assortment matrix would introduce another source of truth that could disagree with inventory CDC.
+- **Decision:**
+  - The generator defines the valid product-store assortment pairs.
+  - Before the Phase 1 observation window, the initial load emits exactly one `I` event with `seq = 1` for every valid pair, including pairs whose initial quantity is zero.
+  - At cutoff `C`, a pair belongs to the assortment when it has an initial `I` and the highest-sequence valid event with `ts <= C` is not `D`.
+  - A pair whose first `I` occurs after `C` has no row in that snapshot. A pair whose latest event as of `C` is `D` has no row. A later `I` with a higher sequence reintroduces the pair from its event timestamp onward.
+  - Do not create a separate assortment matrix for Phase 1; the initial CDC event is the membership record.
+- **Consequences:** Zero stock is represented by a row with `quantity_on_hand = 0`; out-of-assortment, not-yet-introduced, and deleted pairs do not become false zero-stock observations.
+- **Validation evidence:** Generator tests must prove one initial `I` per valid pair, no events for invalid pairs, and correct snapshot membership before/after introduction, deletion, and reintroduction. Runtime evidence remains pending.
+- **Risk:** If the generator omits a valid pair's initial `I`, the platform cannot distinguish that omission from an out-of-assortment pair. The generator's coverage test is therefore a release blocker.
+- **Alternative not selected:** A separately maintained assortment table. It creates a second source of truth and requires independent synchronization and reconciliation.
