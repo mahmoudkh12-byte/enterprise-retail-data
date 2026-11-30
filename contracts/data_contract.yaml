@@ -42,6 +42,39 @@ dataset_profile:
       formula: "500 products × 20 stores × expected_snapshot_count"
       expected_value: 130000
       assumption: "Full 500 × 20 assortment and the fixed 13 Sunday snapshots in this Phase 1 window."
+    synthetic_generation:
+      runtime: local_python
+      spark_required: false
+      deterministic_seed: required
+      store_city_distribution: "Exactly two stores per approved city; all 10 cities must be represented."
+      weather_product_rule: "At least one generated product_name must contain the case-insensitive token 'Water'; place it in the beverage / bottled_water category."
+      inventory_outputs:
+        - baseline_cdc_events
+        - messy_cdc_events
+        - inventory_ground_truth
+        - quarantined_test_events
+      ground_truth_rule: >-
+        Maintain an authoritative in-memory product-store inventory state and
+        update it directly as business changes are generated. Emit each CDC event
+        from the corresponding state transition. Persist the final state as a
+        separate ground-truth artifact; do not derive it by replaying or sorting
+        the generated CDC event file.
+      dataset_variants:
+        baseline: "Valid events in deterministic source sequence order, without injected delivery duplicates."
+        messy: "Same logical valid event set and same expected final state as baseline, but with same-payload duplicates, out-of-order arrival, and delayed delivery injected."
+      excluded_events: >-
+        Conflicting duplicate payloads and per-key timestamp regressions are
+        invalid test inputs routed to quarantine; they are excluded from both
+        baseline and messy applied-event sets and from inventory_ground_truth.
+      self_check: >-
+        Replay valid events independently in Pandas using the contract ordering
+        and duplicate rules, then compare the replay result with the separately
+        maintained inventory_ground_truth. This is a generator validation, not
+        the production reconciliation source.
+      sequence_gap_metric: >-
+        Count missing integer sequence values between 1 and the maximum observed
+        seq for each product-store key, summed across keys. Gaps are allowed and
+        measured; they do not by themselves cause quarantine.
 
 ownership:
   platform_source_systems: Mahmoud
@@ -177,7 +210,7 @@ source_entities:
       - "Retain inactive customers."
       - "All generated customer records must be synthetic, not real-person data."
 
-  inventory_inventory_cdc_change_record:
+  inventory_cdc_change_record:
     source: erp_cdc
     scope: inventory
     grain: one_change_event_per_product_store_key
@@ -250,8 +283,8 @@ source_policies:
 
 reference_entities:
   city_coordinates:
-    source: synthetic_static_reference
-    status: pending_city_list_approval
+    source: approved_static_city_reference
+    status: approved_for_phase_1
     grain: one_row_per_country_city
     primary_key: [country, city]
     columns:
@@ -260,10 +293,24 @@ reference_entities:
       - { name: latitude, type: "DECIMAL(9,6)", nullable: false }
       - { name: longitude, type: "DECIMAL(9,6)", nullable: false }
       - { name: timezone, type: STRING, nullable: false }
+    rows:
+      - { country: Egypt, city: Cairo, latitude: 30.0444, longitude: 31.2357, timezone: Africa/Cairo }
+      - { country: Egypt, city: Giza, latitude: 30.0131, longitude: 31.2089, timezone: Africa/Cairo }
+      - { country: Egypt, city: Alexandria, latitude: 31.2001, longitude: 29.9187, timezone: Africa/Cairo }
+      - { country: Egypt, city: "Shibin El Kom", latitude: 30.5588, longitude: 31.0095, timezone: Africa/Cairo }
+      - { country: Egypt, city: Tanta, latitude: 30.7865, longitude: 31.0004, timezone: Africa/Cairo }
+      - { country: Egypt, city: Mansoura, latitude: 31.0409, longitude: 31.3785, timezone: Africa/Cairo }
+      - { country: Egypt, city: "Port Said", latitude: 31.2653, longitude: 32.3019, timezone: Africa/Cairo }
+      - { country: Egypt, city: Suez, latitude: 29.9668, longitude: 32.5498, timezone: Africa/Cairo }
+      - { country: Egypt, city: Luxor, latitude: 25.6872, longitude: 32.6396, timezone: Africa/Cairo }
+      - { country: Egypt, city: Aswan, latitude: 24.0889, longitude: 32.8998, timezone: Africa/Cairo }
     quality_rules:
       - "Every store country/city must map to exactly one coordinate row."
       - "Latitude must be between -90 and 90; longitude must be between -180 and 180."
-      - "The allowed city list and coordinate source must be approved before weather ingestion."
+      - "All Phase 1 stores use country = Egypt and one of the ten approved city names above."
+      - "Generate exactly two stores per approved city, for 20 stores total."
+      - "All ten cities use the IANA timezone Africa/Cairo; persist event timestamps in UTC."
+      - "Coordinates are representative city-centre points for city-level weather lookup, not branch-level coordinates."
 
 derived_tables:
   inventory_current:
