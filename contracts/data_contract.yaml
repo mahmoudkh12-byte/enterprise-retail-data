@@ -66,6 +66,7 @@ dataset_profile:
         - "Conflicting payload for the same key and seq; quarantine the conflict."
         - "Timestamp regression as seq increases; quarantine the regressing event."
         - "D followed by a higher-seq I; the pair is reintroduced."
+        - "A mid-window product-store introduction begins with I seq=1 at its effective introduction time, with no earlier event."
       dataset_variants:
         baseline: "Valid events in deterministic source sequence order, without injected delivery duplicates."
         messy: "Same logical valid event set and same expected final state as baseline, but with same-payload duplicates, out-of-order arrival, and delayed delivery injected."
