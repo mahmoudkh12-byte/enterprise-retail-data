@@ -337,7 +337,8 @@ derived_tables:
       - "Keep tombstone rows in Silver to prevent late older events from resurrecting deleted keys."
       - "The consumer-facing current inventory view filters is_deleted = false."
       - "Do not physically delete the Silver key while its tombstone is needed for ordering protection."
-      - "Reconciliation compares active current state only (is_deleted = false) at the same source watermark/cutoff."
+      - "Reconciliation compares the complete Silver current-state key set, including tombstones, against inventory_ground_truth at the same source watermark/cutoff; compare product_id, store_id, is_deleted, last_seq, and quantity_on_hand when active."
+      - "Consumer-facing active inventory remains a separate view filtered to is_deleted = false."
 
   fact_inventory_snapshot:
     layer: gold
