@@ -1,8 +1,8 @@
 import json
 import pathlib
 
+import jsonschema
 import yaml
-from jsonschema import Draft202012Validator
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -65,7 +65,7 @@ def test_expected_phase_one_sources_are_present():
 
 
 def test_order_status_changed_requires_non_empty_order_id():
-    validator = Draft202012Validator(load_clickstream_schema())
+    validator = jsonschema.Draft202012Validator(load_clickstream_schema())
 
     valid_event = {
         "event_id": "EVT-002",
