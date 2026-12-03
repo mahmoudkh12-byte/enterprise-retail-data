@@ -1,0 +1,110 @@
+import random
+import tempfile
+import unittest
+from pathlib import Path
+
+from src.generator.generate_phase1 import (
+    build_cdc_test_scenarios,
+    build_messy_delivery,
+    count_sequence_gaps,
+    generate,
+    pandas_replay,
+    validate_contract,
+)
+
+
+class GeneratorContractTests(unittest.TestCase):
+    def setUp(self):
+        self.contract = Path("contracts/data_contract.yaml")
+
+    def test_contract_and_city_reference(self):
+        contract = validate_contract(self.contract)
+        self.assertIn(contract["contract"]["version"], {"0.3.0", "0.4.0"})
+        self.assertEqual(len(contract['reference_entities']['city_coordinates']['rows']), 10)
+
+    def test_generation_is_deterministic_and_reconciles(self):
+        with tempfile.TemporaryDirectory() as temp:
+            summary = generate(self.contract, Path(temp), 42)
+            self.assertEqual(summary["products"], 500)
+            self.assertEqual(summary["stores"], 20)
+            self.assertEqual(summary["customers"], 10000)
+            self.assertEqual(summary["ground_truth_keys"], 10000)
+            self.assertTrue(summary["baseline_matches_ground_truth"])
+            self.assertTrue(summary["messy_matches_ground_truth"])
+            self.assertGreaterEqual(summary["water_named_products"], 1)
+            self.assertTrue(all(count == 2 for count in summary["stores_per_city"].values()))
+
+    def test_same_seed_produces_identical_outputs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            first = root / "first"
+            second = root / "second"
+            generate(self.contract, first, 77)
+            generate(self.contract, second, 77)
+            relative_files = [
+                "master/products.csv", "master/stores.csv", "master/customers.csv",
+                "inventory/baseline_cdc_events.csv", "inventory/messy_cdc_events.csv",
+                "inventory/inventory_ground_truth.csv",
+                "inventory/quarantined_test_events.csv",
+                "inventory/inventory_cdc_test_scenarios.csv",
+                "generation_summary.json",
+            ]
+            for relative in relative_files:
+                self.assertEqual((first / relative).read_bytes(), (second / relative).read_bytes())
+
+    def test_sequence_gap_metric(self):
+        events = [
+            {"product_id": "P1", "store_id": "S1", "seq": 1},
+            {"product_id": "P1", "store_id": "S1", "seq": 3},
+            {"product_id": "P1", "store_id": "S1", "seq": 3},
+            {"product_id": "P2", "store_id": "S1", "seq": 1},
+        ]
+        self.assertEqual(count_sequence_gaps(events), 1)
+
+    def test_explicit_cdc_edge_cases_are_injected(self):
+        scenarios = build_cdc_test_scenarios()
+        late = [row for row in scenarios if row["scenario_id"] == "late_update_after_delete"]
+        self.assertEqual([row["op"] for row in late], ["D", "U"])
+        self.assertEqual([row["seq"] for row in late], [110, 105])
+        self.assertEqual({row["scenario_id"] for row in scenarios}, {
+            "late_update_after_delete", "duplicate_replay", "conflicting_duplicate",
+            "timestamp_regression", "reinsert_after_delete", "mid_window_introduction",
+        })
+
+    def test_messy_delivery_places_first_insert_after_later_events(self):
+        events = [
+            {"product_id": "P1", "store_id": "S1", "op": "I", "seq": 1, "quantity_on_hand": "10.000"},
+            {"product_id": "P1", "store_id": "S1", "op": "U", "seq": 2, "quantity_on_hand": "8.000"},
+            {"product_id": "P1", "store_id": "S1", "op": "U", "seq": 3, "quantity_on_hand": "7.000"},
+            {"product_id": "P2", "store_id": "S1", "op": "I", "seq": 1, "quantity_on_hand": "5.000"},
+        ]
+
+        delivered = build_messy_delivery(events, random.Random(7))
+
+        late_insert_positions = [
+            index for index, event in enumerate(delivered)
+            if event["product_id"] == "P1" and event["store_id"] == "S1" and event["seq"] == 1
+        ]
+        later_event_positions = [
+            index for index, event in enumerate(delivered)
+            if event["product_id"] == "P1" and event["store_id"] == "S1" and event["seq"] > 1
+        ]
+
+        self.assertEqual(len(late_insert_positions), 1)
+        self.assertEqual(late_insert_positions[0], len(delivered) - 1)
+        self.assertTrue(later_event_positions)
+        self.assertLess(min(later_event_positions), late_insert_positions[0])
+
+    def test_pandas_replay_ignores_same_payload_duplicate(self):
+        events = [
+            {"product_id": "P1", "store_id": "S1", "op": "I", "seq": 1, "quantity_on_hand": "10.000"},
+            {"product_id": "P1", "store_id": "S1", "op": "U", "seq": 2, "quantity_on_hand": "7.000"},
+            {"product_id": "P1", "store_id": "S1", "op": "U", "seq": 2, "quantity_on_hand": "7.000"},
+        ]
+        result = pandas_replay(events)
+        self.assertEqual(result[0]["quantity_on_hand"], "7.000")
+        self.assertEqual(result[0]["last_seq"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

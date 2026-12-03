@@ -1,0 +1,327 @@
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import random
+from collections import defaultdict
+from datetime import date, datetime, time, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import yaml
+
+UTC = timezone.utc
+WINDOW_START = datetime(2026, 9, 1, tzinfo=UTC)
+WINDOW_END = datetime(2026, 11, 30, tzinfo=UTC)
+INITIAL_TS = datetime(2026, 8, 31, 23, 59, 59, tzinfo=UTC)
+CDC_FIELDS = ["product_id", "store_id", "op", "seq", "ts", "quantity_on_hand"]
+
+
+def iso_utc(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def write_csv(path: Path, rows: list[dict[str, Any]], fields: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8-sig") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def validate_contract(contract_path: Path) -> dict[str, Any]:
+    with contract_path.open(encoding="utf-8") as handle:
+        contract = yaml.safe_load(handle)
+    assert contract["contract"]["version"] in {"0.3.0", "0.4.0"}
+    assert contract["dataset_profile"]["phase_1"]["products"] == 500
+    assert contract["dataset_profile"]["phase_1"]["stores"] == 20
+    assert contract["dataset_profile"]["phase_1"]["customers"] == 10000
+    cities = contract["reference_entities"]["city_coordinates"]["rows"]
+    assert len(cities) == 10
+    assert len({row["city"] for row in cities}) == 10
+    assert all(row["country"] == "Egypt" for row in cities)
+    assert all(row["timezone"] == "Africa/Cairo" for row in cities)
+    assert all(-90 <= float(row["latitude"]) <= 90 and -180 <= float(row["longitude"]) <= 180 for row in cities)
+    assert contract["dataset_profile"]["phase_1"]["window_end_exclusive"] == "2026-11-30"
+    return contract
+
+
+def generate_master_data(rng: random.Random, cities: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
+    products = []
+    categories = [
+        ("Beverages", "Bottled Water"),
+        ("Food", "Snacks"),
+        ("Personal Care", "Skin Care"),
+        ("Household", "Cleaning"),
+        ("Electronics", "Accessories"),
+    ]
+    for i in range(1, 501):
+        category, subcategory = categories[(i - 1) % len(categories)]
+        if i == 1:
+            product_name = "Pure Water 1.5L"
+            category, subcategory = "Beverages", "Bottled Water"
+        else:
+            product_name = f"{category.split()[0]} Product {i:03d}"
+        unit_cost = round(rng.uniform(5, 900), 2)
+        unit_price = round(unit_cost + rng.uniform(1, 250), 2)
+        created = datetime(2025, 1, 1, tzinfo=UTC) + timedelta(days=rng.randint(0, 500))
+        updated = created + timedelta(days=rng.randint(0, 100))
+        products.append({
+            "product_id": f"PRD{i:05d}", "sku": f"SKU-{i:05d}",
+            "product_name": product_name, "description": f"Synthetic {subcategory.lower()} product",
+            "category": category, "subcategory": subcategory, "brand": f"Brand {(i % 25) + 1:02d}",
+            "unit_price": f"{unit_price:.2f}", "unit_cost": f"{unit_cost:.2f}",
+            "currency_code": "EGP", "unit_of_measure": "unit",
+            "is_active": True, "created_at": iso_utc(created), "updated_at": iso_utc(updated),
+        })
+
+    stores = []
+    store_no = 1
+    for city_row in cities:
+        city = city_row['city']
+        for local_no in (1, 2):
+            created = datetime(2024, 1, 1, tzinfo=UTC) + timedelta(days=store_no * 7)
+            stores.append({
+                "store_id": f"STR{store_no:03d}", "store_code": f"ST-{store_no:03d}",
+                "store_name": f"{city} Branch {local_no}", "store_type": "Physical",
+                "country": "Egypt", "city": city, "address": f"{local_no} Main Road, {city}",
+                "postal_code": "", "phone": f"+20{1000000000 + store_no}",
+                "email": f"branch{store_no:03d}@example.invalid",
+                "opening_date": (date(2024, 1, 1) + timedelta(days=store_no * 7)).isoformat(),
+                "is_active": True, "created_at": iso_utc(created), "updated_at": iso_utc(created),
+            })
+            store_no += 1
+
+    customers = []
+    first_names = ["Mona", "Omar", "Salma", "Youssef", "Nour", "Ali", "Farah", "Adam"]
+    last_names = ["Hassan", "Mahmoud", "Ibrahim", "Kamal", "Mostafa", "Adel", "Samir"]
+    for i in range(1, 10001):
+        created_date = date(2025, 1, 1) + timedelta(days=rng.randint(0, 600))
+        created = datetime.combine(created_date, time(10, 0), UTC)
+        updated = created + timedelta(days=rng.randint(0, 60))
+        dob = date(1970, 1, 1) + timedelta(days=rng.randint(0, 18000))
+        customers.append({
+            "customer_id": f"CUS{i:06d}", "customer_code": f"C-{i:06d}",
+            "first_name": rng.choice(first_names), "last_name": rng.choice(last_names),
+            "email": f"customer{i:06d}@example.invalid" if i % 7 else "",
+            "phone": f"+20{1000000000 + i}", "gender": rng.choice(["Female", "Male", "Other"]),
+            "date_of_birth": dob.isoformat(), "country": "Egypt",
+            "city": rng.choice([row["city"] for row in cities]),
+            "address": f"Street {rng.randint(1, 200)}", "registration_date": created_date.isoformat(),
+            "is_active": rng.random() > 0.04, "created_at": iso_utc(created), "updated_at": iso_utc(updated),
+        })
+    return products, stores, customers
+
+
+def generate_inventory(rng: random.Random, products: list[dict], stores: list[dict]):
+    # This dictionary is the authoritative expected state. It is updated directly
+    # from each planned business transition; it is never reconstructed from CDC.
+    state: dict[tuple[str, str], dict[str, Any]] = {}
+    events: list[dict[str, Any]] = []
+    last_ts: dict[tuple[str, str], datetime] = {}
+    last_seq: dict[tuple[str, str], int] = {}
+
+    for product in products:
+        for store in stores:
+            key = (product["product_id"], store["store_id"])
+            quantity = round(rng.uniform(0, 250), 3)
+            state[key] = {"quantity_on_hand": quantity, "is_deleted": False}
+            last_seq[key] = 1
+            last_ts[key] = INITIAL_TS
+            events.append({
+                "product_id": key[0], "store_id": key[1], "op": "I", "seq": 1,
+                "ts": iso_utc(INITIAL_TS), "quantity_on_hand": f"{quantity:.3f}",
+            })
+
+            changes = rng.randint(1, 3)
+            deleted_once = False
+            for change_no in range(changes):
+                day_offset = rng.randint(1, 89)
+                event_ts = datetime(2026, 9, 1, tzinfo=UTC) + timedelta(
+                    days=day_offset, hours=rng.randint(0, 23), minutes=rng.randint(0, 59)
+                )
+                event_ts = max(event_ts, last_ts[key] + timedelta(minutes=1))
+                if event_ts >= WINDOW_END:
+                    event_ts = WINDOW_END - timedelta(seconds=1)
+                # A small, deterministic share of keys exercise delete/reinsert.
+                if change_no == 0 and not deleted_once and rng.random() < 0.025:
+                    op = "D"
+                    next_state = {"quantity_on_hand": None, "is_deleted": True}
+                elif deleted_once:
+                    op = "I"
+                    next_state = {"quantity_on_hand": round(rng.uniform(1, 220), 3), "is_deleted": False}
+                    deleted_once = False
+                else:
+                    op = "U"
+                    next_state = {"quantity_on_hand": round(rng.uniform(0, 300), 3), "is_deleted": False}
+
+                # Deliberately allow some sequence gaps; sequence remains increasing.
+                increment = 2 if rng.random() < 0.015 else 1
+                seq = last_seq[key] + increment
+                state[key] = next_state
+                last_seq[key] = seq
+                last_ts[key] = event_ts
+                events.append({
+                    "product_id": key[0], "store_id": key[1], "op": op, "seq": seq,
+                    "ts": iso_utc(event_ts),
+                    "quantity_on_hand": "" if op == "D" else f"{next_state['quantity_on_hand']:.3f}",
+                })
+                if op == "D":
+                    deleted_once = True
+                elif deleted_once is False and change_no == changes - 1:
+                    pass
+
+    truth = []
+    for (product_id, store_id), value in sorted(state.items()):
+        truth.append({
+            "product_id": product_id, "store_id": store_id,
+            "quantity_on_hand": "" if value["is_deleted"] else f"{value['quantity_on_hand']:.3f}",
+            "is_deleted": value["is_deleted"], "last_seq": last_seq[(product_id, store_id)],
+        })
+    events.sort(key=lambda e: (e["product_id"], e["store_id"], int(e["seq"])))
+    return events, truth
+
+
+def build_messy_delivery(events: list[dict[str, Any]], rng: random.Random) -> list[dict[str, Any]]:
+    # Remove one initial event before shuffling so its first delivery is truly late.
+    late_key_event = next(e for e in events if int(e["seq"]) == 1)
+    late_key = (late_key_event["product_id"], late_key_event["store_id"], int(late_key_event["seq"]))
+    delivered = [
+        dict(event)
+        for event in events
+        if (event["product_id"], event["store_id"], int(event["seq"])) != late_key
+    ]
+
+    duplicate_count = max(1, len(events) // 100)
+    for _ in range(duplicate_count):
+        delivered.append(dict(rng.choice(delivered)))
+
+    rng.shuffle(delivered)
+    # Append the removed initial event after the shuffled later events.
+    delivered.append(dict(late_key_event))
+    return delivered
+
+
+def build_quarantine_inputs(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    # These are intentionally invalid fixtures and are never applied to state.
+    first_update = next(e for e in events if int(e["seq"]) > 1 and e["op"] in ("I", "U"))
+    conflict = dict(first_update)
+    conflict["quantity_on_hand"] = f"{float(first_update['quantity_on_hand']) + 1:.3f}"
+    regression = dict(first_update)
+    regression["seq"] = int(first_update["seq"]) + 1
+    regression["ts"] = iso_utc(INITIAL_TS - timedelta(seconds=1))
+    return [
+        {**conflict, "test_case": "conflicting_duplicate_payload"},
+        {**regression, "test_case": "timestamp_regression"},
+    ]
+
+
+def build_cdc_test_scenarios() -> list[dict[str, Any]]:
+    scenarios = [
+        ("late_update_after_delete", 1, "P-LATE", "S-01", "D", 110, "2026-11-02T12:00:00Z", "", "valid_late_event; deleted state must remain"),
+        ("late_update_after_delete", 2, "P-LATE", "S-01", "U", 105, "2026-11-01T12:00:00Z", "15.000", "valid_late_event; rejected by seq watermark"),
+        ("duplicate_replay", 1, "P-DUP", "S-02", "U", 12, "2026-11-03T10:00:00Z", "7.000", "same-payload duplicate is idempotent"),
+        ("duplicate_replay", 2, "P-DUP", "S-02", "U", 12, "2026-11-03T10:00:00Z", "7.000", "same-payload duplicate is idempotent"),
+        ("conflicting_duplicate", 1, "P-CONFLICT", "S-03", "U", 12, "2026-11-03T10:00:00Z", "7.000", "first payload accepted"),
+        ("conflicting_duplicate", 2, "P-CONFLICT", "S-03", "U", 12, "2026-11-03T10:00:00Z", "8.000", "conflicting payload quarantined"),
+        ("timestamp_regression", 1, "P-TS", "S-04", "U", 12, "2026-11-03T10:00:00Z", "7.000", "valid event"),
+        ("timestamp_regression", 2, "P-TS", "S-04", "U", 13, "2026-11-02T10:00:00Z", "8.000", "timestamp regression quarantined"),
+        ("reinsert_after_delete", 1, "P-REINSERT", "S-05", "D", 20, "2026-11-04T10:00:00Z", "", "delete tombstone"),
+        ("reinsert_after_delete", 2, "P-REINSERT", "S-05", "I", 21, "2026-11-05T10:00:00Z", "22.000", "reinsert restores active state"),
+        ("mid_window_introduction", 1, "P-NEW", "S-06", "I", 1, "2026-10-15T09:00:00Z", "0.000", "first event is I seq=1 at introduction; no earlier event"),
+    ]
+    return [
+        {
+            "scenario_id": row[0], "arrival_order": row[1],
+            "product_id": row[2], "store_id": row[3], "op": row[4],
+            "seq": row[5], "ts": row[6], "quantity_on_hand": row[7],
+            "expected_behavior": row[8],
+        }
+        for row in scenarios
+    ]
+
+
+def pandas_replay(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    frame = pd.DataFrame(events)
+    frame["seq"] = frame["seq"].astype("int64")
+    frame = frame.sort_values(["product_id", "store_id", "seq"], kind="stable")
+    frame = frame.drop_duplicates(["product_id", "store_id", "seq"], keep="first")
+    latest = frame.groupby(["product_id", "store_id"], as_index=False, sort=True).tail(1)
+    result = []
+    for row in latest.to_dict("records"):
+        deleted = row["op"] == "D"
+        result.append({
+            "product_id": row["product_id"], "store_id": row["store_id"],
+            "quantity_on_hand": "" if deleted else f"{float(row['quantity_on_hand']):.3f}",
+            "is_deleted": deleted, "last_seq": int(row["seq"]),
+        })
+    return sorted(result, key=lambda x: (x["product_id"], x["store_id"]))
+
+
+def count_sequence_gaps(events: list[dict[str, Any]]) -> int:
+    by_key: dict[tuple[str, str], set[int]] = defaultdict(set)
+    for event in events:
+        by_key[(event["product_id"], event["store_id"])].add(int(event["seq"]))
+    return sum(max(values) - len(values) for values in by_key.values() if values)
+
+
+def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]:
+    contract = validate_contract(contract_path)
+    rng = random.Random(seed)
+    cities = contract["reference_entities"]["city_coordinates"]["rows"]
+    products, stores, customers = generate_master_data(rng, cities)
+    baseline, truth = generate_inventory(rng, products, stores)
+    messy = build_messy_delivery(baseline, rng)
+    quarantine = build_quarantine_inputs(baseline)
+    test_scenarios = build_cdc_test_scenarios()
+
+    replayed = pandas_replay(baseline)
+    if replayed != truth:
+        raise AssertionError("Pandas replay self-check does not match independently maintained ground truth.")
+    messy_replayed = pandas_replay(messy)
+    if messy_replayed != truth:
+        raise AssertionError("Messy delivery replay does not match ground truth.")
+
+    write_csv(output_dir / "master" / "products.csv", products, list(products[0]))
+    write_csv(output_dir / "master" / "stores.csv", stores, list(stores[0]))
+    write_csv(output_dir / "master" / "customers.csv", customers, list(customers[0]))
+    write_csv(output_dir / "inventory" / "baseline_cdc_events.csv", baseline, CDC_FIELDS)
+    write_csv(output_dir / "inventory" / "messy_cdc_events.csv", messy, CDC_FIELDS)
+    write_csv(output_dir / "inventory" / "inventory_ground_truth.csv", truth,
+              ["product_id", "store_id", "quantity_on_hand", "is_deleted", "last_seq"])
+    write_csv(output_dir / "inventory" / "quarantined_test_events.csv", quarantine,
+              CDC_FIELDS + ["test_case"])
+    write_csv(output_dir / "inventory" / "inventory_cdc_test_scenarios.csv", test_scenarios,
+              ["scenario_id", "arrival_order"] + CDC_FIELDS + ["expected_behavior"])
+
+    summary = {
+        "contract_version": contract["contract"]["version"],
+        "seed": seed,
+        "products": len(products), "stores": len(stores), "customers": len(customers),
+        "baseline_events": len(baseline), "messy_deliveries": len(messy),
+        "ground_truth_keys": len(truth), "quarantine_fixtures": len(quarantine),
+        "explicit_cdc_test_scenario_rows": len(test_scenarios),
+        "sequence_gaps": count_sequence_gaps(baseline),
+        "water_named_products": sum("water" in p["product_name"].lower() for p in products),
+        "stores_per_city": {row["city"]: sum(s["city"] == row["city"] for s in stores) for row in cities},
+        "baseline_matches_ground_truth": True,
+        "messy_matches_ground_truth": True,
+        "ground_truth_method": "direct state transitions; not reconstructed from CDC",
+    }
+    (output_dir / "generation_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    return summary
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate deterministic Phase 1 synthetic retail data.")
+    parser.add_argument("--contract", type=Path, default=Path("contracts/data_contract.yaml"))
+    parser.add_argument("--output-dir", type=Path, default=Path("local_data/phase1"))
+    parser.add_argument("--seed", type=int, default=20261130)
+    args = parser.parse_args()
+    print(json.dumps(generate(args.contract, args.output_dir, args.seed), indent=2))
+
+
+if __name__ == "__main__":
+    main()
