@@ -35,4 +35,4 @@ jobs:
           python -m json.tool contracts/schemas/clickstream_event.schema.json > /dev/null
 
       - name: Run schema and contract tests
-        run: pytest -q
+        run: PYTHONPATH=. pytest -q
