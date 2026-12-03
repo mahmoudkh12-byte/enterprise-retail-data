@@ -39,7 +39,7 @@ def test_exact_redelivery_is_idempotent():
 
 def test_all_versions_of_conflicting_business_key_are_quarantined():
     existing = make_row("LINE-3", "2026-09-04T10:00:00Z", quantity=1)
-    conflicting = make_row("LINE-3", "2026-09-04T10:00:00Z", quantity=2)
+    conflicting = make_row("LINE-3", "2026-09-05T10:00:00Z", quantity=2)
 
     result = reconcile_pos_delivery([existing], [conflicting])
 
@@ -48,6 +48,7 @@ def test_all_versions_of_conflicting_business_key_are_quarantined():
     assert {
         item["reason"] for item in result["quarantined_rows"]
     } == {"conflicting_business_key"}
+    assert result["affected_sales_dates"] == ["2026-09-04", "2026-09-05"]
 
 
 def test_missing_transaction_timestamp_is_quarantined():
