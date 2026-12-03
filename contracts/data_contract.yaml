@@ -1,0 +1,374 @@
+# Enterprise Retail Data Platform — Data Contract
+# Review candidate. Do not treat as implementation-complete until owner review and PR approval.
+
+contract:
+  name: enterprise_retail_data_platform
+  version: "0.3.0"
+  status: draft
+  description: >-
+    Canonical project-defined synthetic retail data contract. Source schemas
+    below describe the agreed simulation contract, not a vendor-specific ERP schema.
+  conventions:
+    naming: snake_case
+    timestamp_timezone: UTC
+    date_format: "YYYY-MM-DD"
+    identifiers: STRING
+    decimal_money_precision: "DECIMAL(12,2)"
+    nullable_fields_must_be_explicit: true
+
+dataset_profile:
+  phase_1:
+    data_generation: synthetic
+    observation_window_days: 90
+    window_start_date: "2026-09-01"
+    window_end_exclusive: "2026-11-30"
+    inventory_snapshot_schedule: weekly_sunday
+    inventory_snapshot_cutoff_utc: "23:59:59"
+    first_snapshot_date: "2026-09-06"
+    last_snapshot_date: "2026-11-29"
+    expected_snapshot_count: 13
+    initial_inventory_load_timestamp_utc: "2026-08-31T23:59:59Z"
+    products: 500
+    stores: 20
+    customers: 10000
+    currencies:
+      - EGP
+      - USD
+      - EUR
+    inventory_current_expected_combinations:
+      value: 10000
+      assumption: "Full 500-product × 20-store assortment; revise if assortment coverage is sparse."
+    inventory_snapshot_rows:
+      formula: "500 products × 20 stores × expected_snapshot_count"
+      expected_value: 130000
+      assumption: "Full 500 × 20 assortment and the fixed 13 Sunday snapshots in this Phase 1 window."
+    synthetic_generation:
+      runtime: local_python
+      spark_required: false
+      deterministic_seed: required
+      store_city_distribution: "Exactly two stores per approved city; all 10 cities must be represented."
+      weather_product_rule: "At least one generated product_name must contain the case-insensitive token 'Water'; place it in the beverage / bottled_water category."
+      inventory_outputs:
+        - baseline_cdc_events
+        - messy_cdc_events
+        - inventory_ground_truth
+        - quarantined_test_events
+        - inventory_cdc_test_scenarios
+      ground_truth_rule: >-
+        Maintain an authoritative in-memory product-store inventory state and
+        update it directly as business changes are generated. Emit each CDC event
+        from the corresponding state transition. Persist the final state as a
+        separate ground-truth artifact; do not derive it by replaying or sorting
+        the generated CDC event file.
+      injected_cdc_scenarios:
+        - "D seq=110 followed by late U seq=105; the delete must remain effective."
+        - "Same-payload duplicate replay; state must remain unchanged."
+        - "Conflicting payload for the same key and seq; quarantine the conflict."
+        - "Timestamp regression as seq increases; quarantine the regressing event."
+        - "D followed by a higher-seq I; the pair is reintroduced."
+        - "A mid-window product-store introduction begins with I seq=1 at its effective introduction time, with no earlier event."
+      dataset_variants:
+        baseline: "Valid events in deterministic source sequence order, without injected delivery duplicates."
+        messy: "Same logical valid event set and same expected final state as baseline, but with same-payload duplicates, out-of-order arrival, and delayed delivery injected."
+      excluded_events: >-
+        Conflicting duplicate payloads and per-key timestamp regressions are
+        invalid test inputs routed to quarantine; they are excluded from both
+        baseline and messy applied-event sets and from inventory_ground_truth.
+      self_check: >-
+        Replay valid events independently in Pandas using the contract ordering
+        and duplicate rules, then compare the replay result with the separately
+        maintained inventory_ground_truth. This is a generator validation, not
+        the production reconciliation source.
+      sequence_gap_metric: >-
+        Count missing integer sequence values between 1 and the maximum observed
+        seq for each product-store key, summed across keys. Gaps are allowed and
+        measured; they do not by themselves cause quarantine.
+
+ownership:
+  platform_source_systems: Mahmoud
+  ingestion_orchestration: Eman
+  streaming_lakehouse_quality: Wedad
+  dbt_kpis_analytics: Habiba
+
+sources:
+  - name: erp_master
+    owner: Mahmoud
+    ingestion_pattern: batch
+    entities:
+      - products
+      - stores
+      - customers
+    status: schema_defined
+
+  - name: erp_cdc
+    owner: Mahmoud
+    ingestion_pattern: change_data_capture
+    entities:
+      - inventory_cdc_change_record
+    status: schema_defined_for_inventory
+
+  - name: pos
+    owner: Eman
+    ingestion_pattern: batch
+    entities: []
+    status: pending_definition
+
+  - name: fx_api
+    owner: Eman
+    ingestion_pattern: scheduled_api
+    entities: []
+    status: pending_definition
+
+  - name: weather_api
+    owner: Eman
+    ingestion_pattern: scheduled_api
+    entities: []
+    status: pending_definition
+
+  - name: online_events
+    simulator_owner: Habiba
+    streaming_owner: Wedad
+    ingestion_pattern: streaming
+    entities: []
+    status: pending_definition
+
+source_entities:
+  products:
+    source: erp_master
+    grain: one_row_per_product
+    primary_key:
+      - product_id
+    columns:
+      - { name: product_id, type: STRING, nullable: false, unique: true }
+      - { name: sku, type: STRING, nullable: false, unique: true }
+      - { name: product_name, type: STRING, nullable: false }
+      - { name: description, type: STRING, nullable: true }
+      - { name: category, type: STRING, nullable: false }
+      - { name: subcategory, type: STRING, nullable: true }
+      - { name: brand, type: STRING, nullable: true }
+      - { name: unit_price, type: "DECIMAL(12,2)", nullable: false, currency: EGP, constraint: "> 0" }
+      - { name: unit_cost, type: "DECIMAL(12,2)", nullable: false, currency: EGP, constraint: ">= 0" }
+      - { name: currency_code, type: STRING, nullable: false, allowed_values: [EGP] }
+      - { name: unit_of_measure, type: STRING, nullable: false }
+      - { name: is_active, type: BOOLEAN, nullable: false }
+      - { name: created_at, type: TIMESTAMP, nullable: false, timezone: UTC }
+      - { name: updated_at, type: TIMESTAMP, nullable: false, timezone: UTC }
+    quality_rules:
+      - "product_id is unique and non-null."
+      - "sku is unique and non-null."
+      - "updated_at >= created_at."
+      - "unit_price must be greater than unit_cost for the synthetic master catalog; realized sales margin may still be negative after discounts/promotions."
+      - "Inactive products are retained; do not physically remove them from master history."
+
+  stores:
+    source: erp_master
+    grain: one_row_per_sales_outlet
+    primary_key:
+      - store_id
+    columns:
+      - { name: store_id, type: STRING, nullable: false, unique: true }
+      - { name: store_code, type: STRING, nullable: false, unique: true }
+      - { name: store_name, type: STRING, nullable: false }
+      - { name: store_type, type: STRING, nullable: false, allowed_values: [Physical, Online] }
+      - { name: country, type: STRING, nullable: false }
+      - { name: city, type: STRING, nullable: false }
+      - { name: address, type: STRING, nullable: true }
+      - { name: postal_code, type: STRING, nullable: true }
+      - { name: phone, type: STRING, nullable: true }
+      - { name: email, type: STRING, nullable: true }
+      - { name: opening_date, type: DATE, nullable: false }
+      - { name: is_active, type: BOOLEAN, nullable: false }
+      - { name: created_at, type: TIMESTAMP, nullable: false, timezone: UTC }
+      - { name: updated_at, type: TIMESTAMP, nullable: false, timezone: UTC }
+    quality_rules:
+      - "store_id and store_code are unique and non-null."
+      - "store_name, country, and city are non-null."
+      - "updated_at >= created_at."
+      - "Retain inactive outlets."
+      - "Warehouse is not a valid store_type in this contract."
+      - "Every (country, city) pair must resolve to exactly one row in reference_entities.city_coordinates before weather ingestion/join."
+
+  customers:
+    source: erp_master
+    grain: one_row_per_customer
+    primary_key:
+      - customer_id
+    columns:
+      - { name: customer_id, type: STRING, nullable: false, unique: true }
+      - { name: customer_code, type: STRING, nullable: false, unique: true }
+      - { name: first_name, type: STRING, nullable: false }
+      - { name: last_name, type: STRING, nullable: false }
+      - { name: email, type: STRING, nullable: true, unique: false }
+      - { name: phone, type: STRING, nullable: false, format: text }
+      - { name: gender, type: STRING, nullable: true }
+      - { name: date_of_birth, type: DATE, nullable: true, constraint: "not in the future" }
+      - { name: country, type: STRING, nullable: false }
+      - { name: city, type: STRING, nullable: false }
+      - { name: address, type: STRING, nullable: true }
+      - { name: registration_date, type: DATE, nullable: false }
+      - { name: is_active, type: BOOLEAN, nullable: false }
+      - { name: created_at, type: TIMESTAMP, nullable: false, timezone: UTC }
+      - { name: updated_at, type: TIMESTAMP, nullable: false, timezone: UTC }
+    quality_rules:
+      - "customer_id and customer_code are unique and non-null."
+      - "Email is not required to be unique; validate format when present."
+      - "Phone is stored as text to preserve leading zeroes and country codes."
+      - "registration_date <= DATE(created_at)."
+      - "updated_at >= created_at."
+      - "Retain inactive customers."
+      - "All generated customer records must be synthetic, not real-person data."
+
+  inventory_cdc_change_record:
+    source: erp_cdc
+    scope: inventory
+    grain: one_change_event_per_product_store_key
+    primary_key:
+      - product_id
+      - store_id
+      - seq
+    columns:
+      - { name: product_id, type: STRING, nullable: false }
+      - { name: store_id, type: STRING, nullable: false }
+      - { name: op, type: STRING, nullable: false, allowed_values: [I, U, D] }
+      - { name: seq, type: BIGINT, nullable: false, constraint: "> 0", description: "Unique sequence per (product_id, store_id); sequence gaps are allowed." }
+      - { name: ts, type: TIMESTAMP, nullable: false, timezone: UTC, description: "Source event time; not the ordering key. Must be non-decreasing as seq increases within the same key." }
+      - { name: quantity_on_hand, type: "DECIMAL(18,3)", nullable: true, required_when: "op in [I, U]", description: "Full after-image for I/U; must be null for D." }
+    operation_semantics:
+      I: "Insert a product-store inventory state. quantity_on_hand is required and must be >= 0."
+      U: "Replace the product-store inventory state with the full after-image. quantity_on_hand is required and must be >= 0."
+      D: "Delete the product-store inventory state. quantity_on_hand must be null; preserve the event in Bronze."
+    initial_load:
+      operation: I
+      sequence: 1
+      coverage: baseline_assortment_pairs
+      quantity_on_hand: "required, may be zero"
+      event_time: "2026-08-31T23:59:59Z; before window_start_date"
+      rule: "Every pair in the baseline assortment at window start receives exactly one I event with seq = 1 before the observation window."
+    new_pair_introduction:
+      first_operation: I
+      first_sequence: 1
+      event_time: "The actual effective introduction timestamp, which may fall inside the observation window."
+      rule: "A pair introduced after window_start_date has no event before introduction; its first event is I with seq = 1. No event may be generated for an invalid product-store pair."
+    ordering_and_replay:
+      ordering_key: seq
+      ordering_scope: [product_id, store_id]
+      arrival_order: "Unconstrained; events may arrive in any order."
+      sequence_gaps: "Allowed; a gap alone is not a quarantine condition. Full after-images make the latest received valid state reconstructable; source completeness is monitored separately."
+      timestamp_monotonicity: "When events for one key are sorted by seq, ts must be non-decreasing. A higher seq with an earlier ts is quarantined."
+      reinsert_after_delete: "A later I may reintroduce a deleted pair, using a seq greater than the D event."
+      apply_condition: "source.seq > target.last_seq"
+      duplicate_policy: >-
+        The same (product_id, store_id, seq) with the same payload is a duplicate
+        and must not change state. The same key and seq with conflicting payloads
+        must be quarantined for investigation.
+      late_event_policy: >-
+        An older sequence arriving after a newer sequence must not overwrite the
+        current state. Late events that affect a historical snapshot cutoff require
+        rebuilding the affected snapshot partition.
+      idempotency: >-
+        Replaying the same CDC event set must produce the same Silver current state.
+    quality_rules:
+      - "product_id and store_id must reference known master records."
+      - "seq must be positive, non-null, and unique per product-store key; arrival order is unconstrained."
+      - "Sequence gaps are allowed and are not rejected by themselves."
+      - "For each key, ts must be non-decreasing when rows are ordered by seq; violations are quarantined."
+      - "Every baseline-assortment pair must have exactly one I event with seq = 1 and ts before window_start_date."
+      - "A pair first introduced during the observation window must have no earlier event and must begin with I, seq = 1, at its effective introduction timestamp."
+      - "No event may reference a product-store pair excluded by the generator's assortment rules."
+      - "ts is event-time metadata and must not replace seq for ordering."
+      - "quantity_on_hand must be >= 0 for I and U."
+      - "A D event must not carry a quantity after-image."
+
+source_policies:
+  fx_rates:
+    status: policy_defined_schema_pending
+    as_of_rule: >-
+      For a sale on date D, use the latest available FX rate whose rate_date is
+      less than or equal to D. Weekend and holiday dates carry forward the last
+      published rate; never use a future rate.
+    missing_prior_rate: "Do not silently substitute a future rate; quarantine or leave conversion unavailable pending owner-approved handling."
+    pending: "Quote direction, base currency, precision, and maximum acceptable staleness must be approved with the FX schema."
+
+reference_entities:
+  city_coordinates:
+    source: approved_static_city_reference
+    status: approved_for_phase_1
+    grain: one_row_per_country_city
+    primary_key: [country, city]
+    columns:
+      - { name: country, type: STRING, nullable: false }
+      - { name: city, type: STRING, nullable: false }
+      - { name: latitude, type: "DECIMAL(9,6)", nullable: false }
+      - { name: longitude, type: "DECIMAL(9,6)", nullable: false }
+      - { name: timezone, type: STRING, nullable: false }
+    rows:
+      - { country: Egypt, city: Cairo, latitude: 30.0444, longitude: 31.2357, timezone: Africa/Cairo }
+      - { country: Egypt, city: Giza, latitude: 30.0131, longitude: 31.2089, timezone: Africa/Cairo }
+      - { country: Egypt, city: Alexandria, latitude: 31.2001, longitude: 29.9187, timezone: Africa/Cairo }
+      - { country: Egypt, city: "Shibin El Kom", latitude: 30.5588, longitude: 31.0095, timezone: Africa/Cairo }
+      - { country: Egypt, city: Tanta, latitude: 30.7865, longitude: 31.0004, timezone: Africa/Cairo }
+      - { country: Egypt, city: Mansoura, latitude: 31.0409, longitude: 31.3785, timezone: Africa/Cairo }
+      - { country: Egypt, city: "Port Said", latitude: 31.2653, longitude: 32.3019, timezone: Africa/Cairo }
+      - { country: Egypt, city: Suez, latitude: 29.9668, longitude: 32.5498, timezone: Africa/Cairo }
+      - { country: Egypt, city: Luxor, latitude: 25.6872, longitude: 32.6396, timezone: Africa/Cairo }
+      - { country: Egypt, city: Aswan, latitude: 24.0889, longitude: 32.8998, timezone: Africa/Cairo }
+    quality_rules:
+      - "Every store country/city must map to exactly one coordinate row."
+      - "Latitude must be between -90 and 90; longitude must be between -180 and 180."
+      - "All Phase 1 stores use country = Egypt and one of the ten approved city names above."
+      - "Generate exactly two stores per approved city, for 20 stores total."
+      - "All ten cities use the IANA timezone Africa/Cairo; persist event timestamps in UTC."
+      - "Coordinates are representative city-centre points for city-level weather lookup, not branch-level coordinates."
+
+derived_tables:
+  inventory_current:
+    layer: silver
+    source: inventory_cdc_change_record
+    grain: one_current_state_per_product_store_key_including_tombstones
+    primary_key:
+      - product_id
+      - store_id
+    columns:
+      - { name: product_id, type: STRING, nullable: false }
+      - { name: store_id, type: STRING, nullable: false }
+      - { name: quantity_on_hand, type: "DECIMAL(18,3)", nullable: true, description: "Null when is_deleted is true." }
+      - { name: is_deleted, type: BOOLEAN, nullable: false, description: "Silver-managed tombstone flag; not a source CDC column." }
+      - { name: last_seq, type: BIGINT, nullable: false, description: "Highest applied source sequence; Silver-managed, not a source CDC column." }
+    rules:
+      - "Keep tombstone rows in Silver to prevent late older events from resurrecting deleted keys."
+      - "The consumer-facing current inventory view filters is_deleted = false."
+      - "Do not physically delete the Silver key while its tombstone is needed for ordering protection."
+      - "Reconciliation compares the complete Silver current-state key set, including tombstones, against inventory_ground_truth at the same source watermark/cutoff; compare product_id, store_id, is_deleted, last_seq, and quantity_on_hand when active."
+      - "Consumer-facing active inventory remains a separate view filtered to is_deleted = false."
+
+  fact_inventory_snapshot:
+    layer: gold
+    source: inventory_cdc_change_record
+    grain: one_row_per_snapshot_date_product_store
+    partition_by: [snapshot_date]
+    primary_key:
+      - snapshot_date
+      - product_id
+      - store_id
+    columns:
+      - { name: snapshot_date, type: DATE, nullable: false }
+      - { name: product_id, type: STRING, nullable: false }
+      - { name: store_id, type: STRING, nullable: false }
+      - { name: quantity_on_hand, type: "DECIMAL(18,3)", nullable: false, constraint: ">= 0" }
+    rules:
+      - "Build each snapshot as-of its configured cutoff using source CDC events."
+      - "A product-store pair is in the assortment at cutoff C when it has an initial I event and its highest-seq event with ts <= C is not D."
+      - "The generator defines the valid assortment pairs and must emit one initial I event with seq = 1 for every such pair, including pairs whose initial quantity is zero."
+      - "Include zero-quantity rows for valid assortment pairs whose latest event as of C is I or U."
+      - "Do not create a row for a pair whose first I occurs after C, or whose latest event as of C is D."
+      - "A later I after a D reintroduces the pair from that event's effective timestamp onward."
+      - "A missing row is not zero; it means the pair is not yet introduced or is deleted as of the cutoff."
+      - "quantity_on_hand is semi-additive: do not sum it across snapshot_date."
+      - "Snapshot schema is independent of whether runtime frequency is weekly or daily."
+      - "Partition fact_inventory_snapshot by snapshot_date."
+      - "Rebuild a complete affected snapshot_date partition on late-arriving events; the write must be idempotent."
+      - "For replaceWhere(snapshot_date = X), assert every output row has snapshot_date = X before writing; never overwrite other snapshot_date partitions."
+
+# Not yet defined in this contract: POS sales, online events, FX rates, weather,
+# purchase orders, sales facts, other dimensions, and their respective grains/keys.
+# Add them only after their owners approve the schemas and business rules.
