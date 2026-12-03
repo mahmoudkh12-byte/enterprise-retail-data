@@ -42,7 +42,6 @@ dataset_profile:
     currencies:
       - EGP
       - USD
-      - EUR
     inventory_current_expected_combinations:
       value: 10000
       assumption: "Full 500-product × 20-store assortment; revise if assortment coverage is sparse."
