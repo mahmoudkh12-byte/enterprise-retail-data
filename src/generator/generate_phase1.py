@@ -185,14 +185,21 @@ def generate_inventory(rng: random.Random, products: list[dict], stores: list[di
 
 
 def build_messy_delivery(events: list[dict[str, Any]], rng: random.Random) -> list[dict[str, Any]]:
-    delivered = [dict(event) for event in events]
+    # Remove one initial event before shuffling so its first delivery is truly late.
+    late_key_event = next(e for e in events if int(e["seq"]) == 1)
+    late_key = (late_key_event["product_id"], late_key_event["store_id"], int(late_key_event["seq"]))
+    delivered = [
+        dict(event)
+        for event in events
+        if (event["product_id"], event["store_id"], int(event["seq"])) != late_key
+    ]
+
     duplicate_count = max(1, len(events) // 100)
     for _ in range(duplicate_count):
-        delivered.append(dict(rng.choice(events)))
+        delivered.append(dict(rng.choice(delivered)))
+
     rng.shuffle(delivered)
-    # Force one pre-window initial event to arrive after later events for the
-    # same key, making a genuine late-arrival case deterministic.
-    late_key_event = next(e for e in events if int(e["seq"]) == 1)
+    # Append the removed initial event after the shuffled later events.
     delivered.append(dict(late_key_event))
     return delivered
 
