@@ -110,7 +110,7 @@ A decision is final only when its status is marked **Accepted** and its owner/re
   - Treat `is_deleted` and `last_seq` as Silver-managed processing columns, not source columns in `inventory_cdc_change_record`.
   - Expose active current inventory through a consumer-facing view filtered to `is_deleted = false`.
   - Keep the original delete event in Bronze; do not confuse this row-level CDC tombstone with Delta Lake file tombstones or transaction-log cleanup.
-- **Consequences:** Late older events fail the `source.seq > target.last_seq` condition and cannot resurrect deleted keys. Reconciliation compares active Silver state with the source-derived state at the same watermark/cutoff.
+- **Consequences:** Late older events fail the `source.seq > target.last_seq` condition and cannot resurrect deleted keys. Production reconciliation compares the complete Silver `inventory_current` state—including tombstone rows (`is_deleted`), each key's `last_seq`, and `quantity_on_hand` for active rows—with the independently maintained `inventory_ground_truth` at the same source watermark/cutoff. The consumer-facing active inventory view is validated separately after filtering `is_deleted = false`; it is not the reconciliation comparison set.
 - **Validation evidence:** The contract defines the Silver columns and apply condition. A runtime test must apply delete sequence 110, then late update sequence 105, and verify that the key remains deleted.
 - **Alternative not selected:** Physically delete from the current-state table and maintain a separate `deleted_keys` table. This adds another state store and more merge/reconciliation logic.
 
