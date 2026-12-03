@@ -24,7 +24,7 @@ jobs:
         run: python -m pip install --upgrade pip ruff pytest PyYAML yamllint jsonschema
 
       - name: Preview Ruff import fixes
-        run: ruff check --select I --diff ingestion tests || true
+        run: ruff check --select I --fix --diff ingestion tests || true
 
       - name: Fix and lint Python imports
         run: |
