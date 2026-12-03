@@ -4,7 +4,6 @@ import pathlib
 import jsonschema
 import yaml
 
-
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CONTRACT_PATH = ROOT / "contracts" / "data_contract.template.yaml"
 CLICKSTREAM_SCHEMA_PATH = ROOT / "contracts" / "schemas" / "clickstream_event.schema.json"
