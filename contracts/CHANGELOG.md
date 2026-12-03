@@ -1,5 +1,16 @@
 # Data Contract Changelog
 
+## 0.4.0 — 2026-12-04
+
+Status: Phase 1 decisions approved.
+
+- Define one dimensional special member, `Unknown / Online`, in the existing `DimStore` for online sales. It is not an ERP store and does not add to or replace the 20 physical stores.
+- Define online orders as stream-derived data from the existing Clickstream stream. The same stream must emit explicit `order_status_changed` lifecycle events; do not create a separate order generator or infer delivery from a `purchase` event.
+- Keep weather forecasts out of Phase 1. Phase 1 includes historical weather observations only.
+- Define online order lifecycle statuses as `pending`, `confirmed`, `shipped`, `delivered`, and `cancelled`. A purchase establishes the initial `pending` state; later transitions require explicit status events ordered by `event_sequence`. `delivered` and `cancelled` are terminal, and only `delivered` orders contribute to sales facts.
+- Require a non-empty `order_id` on every `order_status_changed` event. For purchase/order-item data, `discount_amount` is an absolute EGP amount (not a percentage), must be >= 0, and `line_total = round(quantity * unit_price - discount_amount, 2)` must be >= 0.
+- Remove EUR from Phase 1. The Phase 1 currency scope is EGP and USD for the approved EGP-to-USD FX flow; Phase 1 sales and the existing Star Schema sales measures remain denominated in EGP.
+
 ## 0.3.0 — 2026-11-30
 
 Status: Draft, pending owner review.
