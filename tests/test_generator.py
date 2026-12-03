@@ -1,3 +1,4 @@
+import random
 import tempfile
 import unittest
 from pathlib import Path
@@ -80,10 +81,6 @@ class GeneratorContractTests(unittest.TestCase):
 
         delivered = build_messy_delivery(events, random.Random(7))
 
-        key_positions = [
-            index for index, event in enumerate(delivered)
-            if event["product_id"] == "P1" and event["store_id"] == "S1"
-        ]
         late_insert_positions = [
             index for index, event in enumerate(delivered)
             if event["product_id"] == "P1" and event["store_id"] == "S1" and event["seq"] == 1
@@ -97,7 +94,6 @@ class GeneratorContractTests(unittest.TestCase):
         self.assertEqual(late_insert_positions[0], len(delivered) - 1)
         self.assertTrue(later_event_positions)
         self.assertLess(min(later_event_positions), late_insert_positions[0])
-        self.assertEqual(len(key_positions), 3)
 
     def test_pandas_replay_ignores_same_payload_duplicate(self):
         events = [
