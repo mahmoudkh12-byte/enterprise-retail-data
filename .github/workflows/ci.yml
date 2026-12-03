@@ -28,8 +28,9 @@ jobs:
 
       - name: Fix and lint Python imports
         run: |
-          ruff check --select I --fix tests
-          ruff check tests
+          ruff check --select I --fix ingestion tests
+          ruff check --select I ingestion tests
+          ruff check ingestion tests
 
       - name: Lint YAML and JSON schema files
         run: |
