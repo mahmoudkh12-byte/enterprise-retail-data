@@ -3,11 +3,12 @@
 
 contract:
   name: enterprise_retail_data_platform
-  version: "0.3.0"
+  version: "0.4.0"
   status: draft
   description: >-
-    Canonical project-defined synthetic retail data contract. Source schemas
-    below describe the agreed simulation contract, not a vendor-specific ERP schema.
+    Canonical Phase 1 retail data contract covering synthetic ERP, POS, and
+    clickstream/online events plus externally sourced FX and historical weather.
+    Source schemas describe the project contract, not a vendor-specific ERP schema.
   conventions:
     naming: snake_case
     timestamp_timezone: UTC
@@ -18,7 +19,14 @@ contract:
 
 dataset_profile:
   phase_1:
-    data_generation: synthetic
+    data_generation: mixed_by_source
+    source_data_methods:
+      erp_master: synthetic
+      erp_cdc: synthetic
+      pos: synthetic_batch
+      online_events: synthetic_clickstream_and_order_lifecycle_stream
+      fx_api: external_api
+      weather_api: external_api_historical_observations_only
     observation_window_days: 90
     window_start_date: "2026-09-01"
     window_end_exclusive: "2026-11-30"
@@ -54,6 +62,9 @@ dataset_profile:
         - inventory_ground_truth
         - quarantined_test_events
         - inventory_cdc_test_scenarios
+      inventory_replenishment_fields:
+        quantity_reserved: "Synthetic non-negative quantity generated per product-store snapshot; deterministic under the Phase 1 seed."
+        reorder_level: "Synthetic non-negative threshold generated once per product and reused across its stores and snapshots; deterministic under the Phase 1 seed."
       ground_truth_rule: >-
         Maintain an authoritative in-memory product-store inventory state and
         update it directly as business changes are generated. Emit each CDC event
@@ -110,27 +121,35 @@ sources:
   - name: pos
     owner: Eman
     ingestion_pattern: batch
-    entities: []
-    status: pending_definition
+    entities:
+      - pos_transactions
+      - pos_transaction_lines
+    status: contract_defined_owner_implementation_pending
 
   - name: fx_api
     owner: Eman
     ingestion_pattern: scheduled_api
-    entities: []
-    status: pending_definition
+    provider: Frankfurter V2
+    entities:
+      - fx_rates
+    status: schema_defined_api_smoke_test_pending
 
   - name: weather_api
     owner: Eman
     ingestion_pattern: scheduled_api
-    entities: []
-    status: pending_definition
+    provider: Open-Meteo Historical Weather API
+    entities:
+      - weather_observations
+    status: schema_defined_api_smoke_test_pending
 
   - name: online_events
     simulator_owner: Habiba
     streaming_owner: Wedad
-    ingestion_pattern: streaming
-    entities: []
-    status: pending_definition
+    ingestion_pattern: structured_streaming
+    entities:
+      - clickstream_event
+      - online_order_lifecycle_event
+    status: contract_defined_stream_implementation_pending
 
 source_entities:
   products:
@@ -279,15 +298,224 @@ source_entities:
       - "quantity_on_hand must be >= 0 for I and U."
       - "A D event must not carry a quantity after-image."
 
+
+  pos_transactions:
+    source: pos
+    grain: one_row_per_pos_transaction_header
+    primary_key: [transaction_id]
+    columns:
+      - { name: transaction_id, type: STRING, nullable: false, unique: true }
+      - { name: store_id, type: STRING, nullable: false, references: stores.store_id }
+      - { name: customer_id, type: STRING, nullable: true, references: customers.customer_id }
+      - { name: transaction_datetime, type: TIMESTAMP, nullable: false, timezone: UTC }
+      - { name: transaction_status, type: STRING, nullable: false, allowed_values: [completed, cancelled] }
+      - { name: payment_method, type: STRING, nullable: false }
+    quality_rules:
+      - "Only completed POS transactions contribute to sales facts; cancelled transactions are retained but excluded."
+      - "A missing customer_id represents an anonymous sale and maps to the existing Unknown customer member during dimensional loading."
+      - "Every store_id and non-null customer_id must resolve to ERP master data."
+
+  pos_transaction_lines:
+    source: pos
+    grain: one_row_per_product_line_per_pos_transaction
+    primary_key: [transaction_line_id]
+    foreign_keys:
+      transaction_id: pos_transactions.transaction_id
+      product_id: products.product_id
+    columns:
+      - { name: transaction_line_id, type: STRING, nullable: false, unique: true }
+      - { name: transaction_id, type: STRING, nullable: false }
+      - { name: product_id, type: STRING, nullable: false }
+      - { name: quantity, type: "DECIMAL(12,3)", nullable: false, constraint: "> 0" }
+      - { name: unit_price, type: "DECIMAL(12,2)", nullable: false, currency: EGP, constraint: ">= 0" }
+      - { name: discount_amount, type: "DECIMAL(12,2)", nullable: false, currency: EGP, constraint: ">= 0" }
+      - { name: line_total, type: "DECIMAL(12,2)", nullable: false, currency: EGP, formula: "quantity * unit_price - discount_amount" }
+      - { name: currency_code, type: STRING, nullable: false, allowed_values: [EGP] }
+    quality_rules:
+      - "discount_amount is an absolute monetary amount, not a percentage."
+      - "line_total = round(quantity * unit_price - discount_amount, 2) and must be >= 0."
+      - "A transaction line is eligible for FactSales only when its parent transaction_status is completed."
+
+  clickstream_event:
+    source: online_events
+    grain: one_row_per_clickstream_event
+    primary_key: [event_id]
+    columns:
+      - { name: event_id, type: STRING, nullable: false, unique: true }
+      - { name: event_type, type: STRING, nullable: false, allowed_values: [page_view, product_view, add_to_cart, purchase, order_status_changed] }
+      - { name: event_timestamp, type: TIMESTAMP, nullable: false, timezone: UTC }
+      - { name: session_id, type: STRING, nullable: false }
+      - { name: customer_id, type: STRING, nullable: true, references: customers.customer_id, required_when: "event_type = purchase" }
+      - { name: product_id, type: STRING, nullable: true, references: products.product_id }
+      - { name: order_id, type: STRING, nullable: true }
+      - { name: sales_channel, type: STRING, nullable: false, allowed_values: [Website, "Mobile App"] }
+      - { name: payment_method, type: STRING, nullable: true, required_when: "event_type = purchase" }
+      - { name: order_item_id, type: STRING, nullable: true, required_when: "event_type = purchase" }
+      - { name: quantity, type: "DECIMAL(12,3)", nullable: true, required_when: "event_type = purchase", constraint: "> 0" }
+      - { name: unit_price, type: "DECIMAL(12,2)", nullable: true, currency: EGP, required_when: "event_type = purchase", constraint: ">= 0" }
+      - { name: discount_amount, type: "DECIMAL(12,2)", nullable: true, currency: EGP, required_when: "event_type = purchase", constraint: ">= 0" }
+      - { name: line_total, type: "DECIMAL(12,2)", nullable: true, currency: EGP, required_when: "event_type = purchase", formula: "quantity * unit_price - discount_amount" }
+      - { name: status, type: STRING, nullable: true, required_when: "event_type = order_status_changed", allowed_values: [confirmed, shipped, delivered, cancelled] }
+      - { name: event_sequence, type: BIGINT, nullable: true, required_when: "event_type = order_status_changed", constraint: "> 0" }
+    quality_rules:
+      - "purchase events must include order_id and one order-item payload; emit one purchase event per order item, so multi-item orders share order_id but have distinct order_item_id values."
+      - "order_status_changed events must include order_id, status, and event_sequence; emit them from the same Clickstream simulator and stream, not from a second order generator."
+      - "The initial pending state is established by purchase; later status changes are explicit events and cannot be inferred from purchase."
+      - "Clickstream events are retained in Raw before stream processing for replay."
+
+  online_order_lifecycle_event:
+    source: clickstream_event_projection
+    derived_from_event_type: order_status_changed
+    grain: one_row_per_order_status_transition
+    primary_key: [status_event_id]
+    columns:
+      - { name: status_event_id, type: STRING, nullable: false, unique: true }
+      - { name: order_id, type: STRING, nullable: false }
+      - { name: status, type: STRING, nullable: false, allowed_values: [pending, confirmed, shipped, delivered, cancelled] }
+      - { name: status_timestamp, type: TIMESTAMP, nullable: false, timezone: UTC }
+      - { name: event_sequence, type: BIGINT, nullable: false, constraint: "> 0" }
+    lifecycle_rules:
+      - "Habiba's existing Clickstream simulator emits order_status_changed records in the same event stream; this lifecycle entity is a normalized projection, not a second source or generator."
+      - "A purchase event creates the order in pending state; subsequent lifecycle events progress it through confirmed, shipped, and delivered, or to cancelled."
+      - "Only the delivered state contributes to FactSales and FactOrderLines; pending, confirmed, shipped, and cancelled are excluded."
+      - "A delivered or cancelled order is terminal in Phase 1; reject later status transitions."
+      - "status_event_id in this projection is the originating clickstream event_id; duplicate event IDs are idempotent."
+      - "Status transitions must be monotonic by event_sequence and valid for the lifecycle."
+      - "If the current simulator emits purchase only, lifecycle-event production is an explicit implementation prerequisite; do not infer delivered from purchase."
+
+  online_orders:
+    source: clickstream_event_and_online_order_lifecycle_event
+    grain: one_row_per_online_order
+    primary_key: [order_id]
+    columns:
+      - { name: order_id, type: STRING, nullable: false, unique: true }
+      - { name: customer_id, type: STRING, nullable: false, references: customers.customer_id }
+      - { name: order_datetime, type: TIMESTAMP, nullable: false, timezone: UTC }
+      - { name: order_status, type: STRING, nullable: false, allowed_values: [pending, confirmed, shipped, delivered, cancelled] }
+      - { name: sales_channel, type: STRING, nullable: false, allowed_values: [Website, "Mobile App"] }
+      - { name: payment_method, type: STRING, nullable: false }
+    quality_rules:
+      - "online_orders is a stream-derived Silver entity, not an independently generated source feed."
+      - "Only delivered orders contribute to sales facts."
+
+  online_order_items:
+    source: online_orders
+    grain: one_row_per_product_line_per_online_order
+    primary_key: [order_item_id]
+    foreign_keys:
+      order_id: online_orders.order_id
+      product_id: products.product_id
+    columns:
+      - { name: order_item_id, type: STRING, nullable: false, unique: true }
+      - { name: order_id, type: STRING, nullable: false }
+      - { name: product_id, type: STRING, nullable: false }
+      - { name: quantity, type: "DECIMAL(12,3)", nullable: false, constraint: "> 0" }
+      - { name: unit_price, type: "DECIMAL(12,2)", nullable: false, currency: EGP, constraint: ">= 0" }
+      - { name: discount_amount, type: "DECIMAL(12,2)", nullable: false, currency: EGP, constraint: ">= 0" }
+      - { name: line_total, type: "DECIMAL(12,2)", nullable: false, currency: EGP, formula: "quantity * unit_price - discount_amount" }
+      - { name: currency_code, type: STRING, nullable: false, allowed_values: [EGP] }
+    quality_rules:
+      - "discount_amount is an absolute monetary amount, not a percentage."
+      - "line_total = round(quantity * unit_price - discount_amount, 2) and must be >= 0."
+      - "An online item contributes to sales facts only when its parent order is delivered."
+
+  fx_rates:
+    source: fx_api
+    grain: one_row_per_rate_date_base_target_currency_pair
+    primary_key: [rate_date, base_currency_code, target_currency_code]
+    columns:
+      - { name: rate_date, type: DATE, nullable: false }
+      - { name: base_currency_code, type: STRING, nullable: false, allowed_values: [EGP] }
+      - { name: target_currency_code, type: STRING, nullable: false, allowed_values: [USD] }
+      - { name: exchange_rate, type: "DECIMAL(18,8)", nullable: false, constraint: "> 0" }
+      - { name: source_name, type: STRING, nullable: false }
+      - { name: retrieved_at, type: TIMESTAMP, nullable: false, timezone: UTC }
+    quality_rules:
+      - "Quote direction is 1 EGP = exchange_rate USD; never invert implicitly."
+      - "API support for EGP and historical Phase 1 dates must pass a real API smoke test before implementation is marked complete."
+      - "For a sale date D, the selected rate must have rate_date <= D and age (D - rate_date) <= 3 calendar days."
+      - "If the latest prior rate is older than 3 calendar days, quarantine the FX conversion; never use a future rate or silently carry a stale rate."
+
+  weather_observations:
+    source: weather_api
+    grain: one_row_per_observation_date_city
+    primary_key: [observation_date, city]
+    columns:
+      - { name: observation_date, type: DATE, nullable: false }
+      - { name: city, type: STRING, nullable: false }
+      - { name: latitude, type: "DECIMAL(9,6)", nullable: false }
+      - { name: longitude, type: "DECIMAL(9,6)", nullable: false }
+      - { name: temperature_mean, type: "DECIMAL(5,2)", nullable: true }
+      - { name: temperature_max, type: "DECIMAL(5,2)", nullable: true }
+      - { name: temperature_min, type: "DECIMAL(5,2)", nullable: true }
+      - { name: rainfall, type: "DECIMAL(8,2)", nullable: true }
+      - { name: weather_code, type: INT, nullable: true }
+      - { name: source_name, type: STRING, nullable: false }
+      - { name: retrieved_at, type: TIMESTAMP, nullable: false, timezone: UTC }
+    quality_rules:
+      - "Phase 1 includes historical observations only; forecasts are out of scope."
+      - "Fetch daily observations for the ten approved city-centre coordinates in reference_entities.city_coordinates."
+      - "Stores in the same city receive the same daily weather observation; weather is city-level, not branch-level."
+      - "Preserve the original API response in Raw before parsing or writing Bronze."
+
+business_rules:
+  sales_fact_load_rules:
+    layer: star_schema_load_rules
+    grain: one_row_per_sold_product_line
+    rules:
+      - "FactSales combines completed POS transaction lines and delivered online order items."
+      - "Online sales use the single existing Unknown / Online member in DimStore; do not add an ERP store or alter the 20 physical stores."
+      - "FactOrderLines receives delivered online order items only."
+      - "Do not add FactSales and FactOrderLines together for total-sales KPIs; FactSales is the unified sales measure."
+      - "All Phase 1 sales are denominated in EGP; do not add a currency column to the existing Star Schema."
+      - "TotalCost = quantity * products.unit_cost from the ERP product record available at load time; this is a load-time cost snapshot, not historical effective-dated cost."
+      - "Profit = TotalAmount - TotalCost."
+      - "Derive DateKey from the transaction/order timestamp converted from UTC to IANA timezone Africa/Cairo using zoneinfo; do not use a fixed UTC offset."
+      - "Anonymous POS sales map to the existing Unknown customer member; online customer_id is required."
+      - "DimCustomer.CustomerName is sourced as first_name + space + last_name from ERP customers."
+      - "DimStore.Region is looked up from reference_entities.city_coordinates.region using the store city; no region is hard-coded in the store generator."
+      - "The Unknown / Online DimStore member is a dimensional special member only; it is not an ERP store and does not change the 20 physical-store generator output."
+      - "The existing Star Schema table and column definitions are not changed by these source contracts."
+
+  fact_inventory_source_mappings:
+    layer: star_schema_load_rules
+    rules:
+      - "FactInventory.QuantityReserved is sourced from the synthetic quantity_reserved value generated per product-store snapshot; it must be >= 0."
+      - "FactInventory.ReorderLevel is sourced from the synthetic reorder_level generated once per product and reused across stores and snapshots for that product; it must be >= 0."
+      - "FactInventory.UnitCost is sourced from products.unit_cost (EGP) at the inventory snapshot/load point; it is not a historical cost series in Phase 1."
+      - "These mappings populate existing Star Schema columns only; do not add, remove, or rename Star Schema columns."
+
+  api_raw_landing_rules:
+    layer: raw
+    rules:
+      - "Persist each complete API response in Raw before parsing or writing Bronze."
+      - "Store ingestion metadata including source_name, request parameters, retrieved_at_utc, response status, and payload/file checksum alongside the raw payload."
+      - "Use immutable, date/time-partitioned response files so historical API pulls can be replayed; never overwrite the only copy of a response."
+      - "A retry of the same request must be traceable and downstream writes must be idempotent."
+
+  pos_file_delivery_rules:
+    rules:
+      - "Identify each delivered POS file by source file name, checksum, and ingestion batch ID."
+      - "Deduplicate transaction headers by transaction_id and lines by transaction_line_id; identical re-deliveries are idempotent."
+      - "If the same business key is re-delivered with conflicting payload, quarantine it for investigation rather than silently overwriting."
+      - "Accept late-arriving files, record their original transaction_datetime and ingestion time, and rebuild/upsert only affected sales dates idempotently."
+
+
 source_policies:
   fx_rates:
-    status: policy_defined_schema_pending
+    status: schema_defined_api_smoke_test_pending
+    provider: Frankfurter V2
+    quote_direction: "1 EGP = exchange_rate USD"
+    precision: "DECIMAL(18,8)"
+    maximum_acceptable_staleness_days: 3
+    staleness_unit: calendar_days
+    stale_rate_action: quarantine
     as_of_rule: >-
       For a sale on date D, use the latest available FX rate whose rate_date is
       less than or equal to D. Weekend and holiday dates carry forward the last
       published rate; never use a future rate.
     missing_prior_rate: "Do not silently substitute a future rate; quarantine or leave conversion unavailable pending owner-approved handling."
-    pending: "Quote direction, base currency, precision, and maximum acceptable staleness must be approved with the FX schema."
+    pending: "Validate EGP support and historical Phase 1 dates with a real API smoke test before implementation sign-off; the 3-calendar-day staleness policy is approved."
 
 reference_entities:
   city_coordinates:
@@ -300,18 +528,19 @@ reference_entities:
       - { name: city, type: STRING, nullable: false }
       - { name: latitude, type: "DECIMAL(9,6)", nullable: false }
       - { name: longitude, type: "DECIMAL(9,6)", nullable: false }
+      - { name: region, type: STRING, nullable: false }
       - { name: timezone, type: STRING, nullable: false }
     rows:
-      - { country: Egypt, city: Cairo, latitude: 30.0444, longitude: 31.2357, timezone: Africa/Cairo }
-      - { country: Egypt, city: Giza, latitude: 30.0131, longitude: 31.2089, timezone: Africa/Cairo }
-      - { country: Egypt, city: Alexandria, latitude: 31.2001, longitude: 29.9187, timezone: Africa/Cairo }
-      - { country: Egypt, city: "Shibin El Kom", latitude: 30.5588, longitude: 31.0095, timezone: Africa/Cairo }
-      - { country: Egypt, city: Tanta, latitude: 30.7865, longitude: 31.0004, timezone: Africa/Cairo }
-      - { country: Egypt, city: Mansoura, latitude: 31.0409, longitude: 31.3785, timezone: Africa/Cairo }
-      - { country: Egypt, city: "Port Said", latitude: 31.2653, longitude: 32.3019, timezone: Africa/Cairo }
-      - { country: Egypt, city: Suez, latitude: 29.9668, longitude: 32.5498, timezone: Africa/Cairo }
-      - { country: Egypt, city: Luxor, latitude: 25.6872, longitude: 32.6396, timezone: Africa/Cairo }
-      - { country: Egypt, city: Aswan, latitude: 24.0889, longitude: 32.8998, timezone: Africa/Cairo }
+      - { country: Egypt, city: Cairo, latitude: 30.0444, longitude: 31.2357, region: "Greater Cairo", timezone: Africa/Cairo }
+      - { country: Egypt, city: Giza, latitude: 30.0131, longitude: 31.2089, region: "Greater Cairo", timezone: Africa/Cairo }
+      - { country: Egypt, city: Alexandria, latitude: 31.2001, longitude: 29.9187, region: Alexandria, timezone: Africa/Cairo }
+      - { country: Egypt, city: "Shibin El Kom", latitude: 30.5588, longitude: 31.0095, region: "Nile Delta", timezone: Africa/Cairo }
+      - { country: Egypt, city: Tanta, latitude: 30.7865, longitude: 31.0004, region: "Nile Delta", timezone: Africa/Cairo }
+      - { country: Egypt, city: Mansoura, latitude: 31.0409, longitude: 31.3785, region: "Nile Delta", timezone: Africa/Cairo }
+      - { country: Egypt, city: "Port Said", latitude: 31.2653, longitude: 32.3019, region: "Canal", timezone: Africa/Cairo }
+      - { country: Egypt, city: Suez, latitude: 29.9668, longitude: 32.5498, region: "Canal", timezone: Africa/Cairo }
+      - { country: Egypt, city: Luxor, latitude: 25.6872, longitude: 32.6396, region: "Upper Egypt", timezone: Africa/Cairo }
+      - { country: Egypt, city: Aswan, latitude: 24.0889, longitude: 32.8998, region: "Upper Egypt", timezone: Africa/Cairo }
     quality_rules:
       - "Every store country/city must map to exactly one coordinate row."
       - "Latitude must be between -90 and 90; longitude must be between -180 and 180."
@@ -319,6 +548,7 @@ reference_entities:
       - "Generate exactly two stores per approved city, for 20 stores total."
       - "All ten cities use the IANA timezone Africa/Cairo; persist event timestamps in UTC."
       - "Coordinates are representative city-centre points for city-level weather lookup, not branch-level coordinates."
+      - "Region is a Phase 1 city grouping used to populate DimStore.Region: Greater Cairo (Cairo, Giza), Alexandria (Alexandria), Nile Delta (Shibin El Kom, Tanta, Mansoura), Canal (Port Said, Suez), and Upper Egypt (Luxor, Aswan)."
 
 derived_tables:
   inventory_current:
@@ -355,6 +585,9 @@ derived_tables:
       - { name: product_id, type: STRING, nullable: false }
       - { name: store_id, type: STRING, nullable: false }
       - { name: quantity_on_hand, type: "DECIMAL(18,3)", nullable: false, constraint: ">= 0" }
+      - { name: quantity_reserved, type: "DECIMAL(18,3)", nullable: false, constraint: ">= 0", generation: synthetic_per_product_store_snapshot }
+      - { name: reorder_level, type: "DECIMAL(18,3)", nullable: false, constraint: ">= 0", generation: synthetic_per_product }
+      - { name: unit_cost, type: "DECIMAL(12,2)", nullable: false, currency: EGP, source: products.unit_cost }
     rules:
       - "Build each snapshot as-of its configured cutoff using source CDC events."
       - "A product-store pair is in the assortment at cutoff C when it has an initial I event and its highest-seq event with ts <= C is not D."
@@ -368,7 +601,13 @@ derived_tables:
       - "Partition fact_inventory_snapshot by snapshot_date."
       - "Rebuild a complete affected snapshot_date partition on late-arriving events; the write must be idempotent."
       - "For replaceWhere(snapshot_date = X), assert every output row has snapshot_date = X before writing; never overwrite other snapshot_date partitions."
+      - "Generate quantity_reserved deterministically per product-store-snapshot and require 0 <= quantity_reserved <= quantity_on_hand; if reservation exceeds on-hand, quarantine the generated row for correction."
+      - "Generate reorder_level deterministically once per product and reuse the same value across that product's stores and snapshot dates."
+      - "Populate unit_cost from the matching ERP products.unit_cost value at snapshot generation/load time; do not synthesize a second cost value."
 
-# Not yet defined in this contract: POS sales, online events, FX rates, weather,
-# purchase orders, sales facts, other dimensions, and their respective grains/keys.
-# Add them only after their owners approve the schemas and business rules.
+# Remaining Phase 1 implementation/owner-review items:
+# - Run and record real Frankfurter V2 and Open-Meteo Historical API smoke tests; no API call is asserted as tested here.
+# - Extend Habiba's existing Clickstream simulator to emit order_status_changed events; this is a required change for Habiba and Wedad.
+# - If Structured Streaming is delayed, retain all events in Raw and replay them through a temporary idempotent Batch path; do not infer delivered from purchase.
+# - Forecasts are explicitly out of Phase 1; only historical weather observations are included.
+# - Keep the existing Star Schema unchanged; the mappings above populate its current columns only.
