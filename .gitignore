@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Spark and local data
+spark-warehouse/
+metastore_db/
+derby.log
+*.parquet
+*.delta
+*.csv
+*.jsonl
+data/
+local_data/
+output/
+
+# If a small synthetic CSV fixture is intentionally required, add a
+# narrow exception for its exact reviewed path (for example: !tests/fixtures/sample.csv).
+
+# dbt
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/
+
+# IDE and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

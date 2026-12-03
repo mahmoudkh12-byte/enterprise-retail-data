@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/schemas/clickstream-event.schema.json",
+  "title": "Clickstream event",
+  "type": "object",
+  "properties": {
+    "event_id": {"type": "string", "minLength": 1},
+    "event_type": {
+      "type": "string",
+      "enum": [
+        "page_view",
+        "product_view",
+        "add_to_cart",
+        "purchase",
+        "order_status_changed"
+      ]
+    },
+    "order_id": {"type": ["string", "null"]}
+  },
+  "required": ["event_id", "event_type"],
+  "allOf": [
+    {
+      "if": {
+        "properties": {"event_type": {"const": "order_status_changed"}},
+        "required": ["event_type"]
+      },
+      "then": {
+        "required": ["order_id"],
+        "properties": {
+          "order_id": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  ],
+  "additionalProperties": true
+}
