@@ -19,8 +19,14 @@ metastore_db/
 derby.log
 *.parquet
 *.delta
+*.csv
+*.jsonl
 data/
 local_data/
+output/
+
+# If a small synthetic CSV fixture is intentionally required, add a
+# narrow exception for its exact reviewed path (for example: !tests/fixtures/sample.csv).
 
 # dbt
 dbt/target/

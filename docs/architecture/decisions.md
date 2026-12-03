@@ -110,7 +110,7 @@ A decision is final only when its status is marked **Accepted** and its owner/re
   - Treat `is_deleted` and `last_seq` as Silver-managed processing columns, not source columns in `inventory_cdc_change_record`.
   - Expose active current inventory through a consumer-facing view filtered to `is_deleted = false`.
   - Keep the original delete event in Bronze; do not confuse this row-level CDC tombstone with Delta Lake file tombstones or transaction-log cleanup.
-- **Consequences:** Late older events fail the `source.seq > target.last_seq` condition and cannot resurrect deleted keys. Reconciliation compares active Silver state with the source-derived state at the same watermark/cutoff.
+- **Consequences:** Late older events fail the `source.seq > target.last_seq` condition and cannot resurrect deleted keys. Production reconciliation compares the complete Silver `inventory_current` state—including tombstone rows (`is_deleted`), each key's `last_seq`, and `quantity_on_hand` for active rows—with the independently maintained `inventory_ground_truth` at the same source watermark/cutoff. The consumer-facing active inventory view is validated separately after filtering `is_deleted = false`; it is not the reconciliation comparison set.
 - **Validation evidence:** The contract defines the Silver columns and apply condition. A runtime test must apply delete sequence 110, then late update sequence 105, and verify that the key remains deleted.
 - **Alternative not selected:** Physically delete from the current-state table and maintain a separate `deleted_keys` table. This adds another state store and more merge/reconciliation logic.
 
@@ -177,7 +177,7 @@ A decision is final only when its status is marked **Accepted** and its owner/re
   - Generate two delivery variants: a clean baseline and a messy delivery variant containing same-payload duplicates, out-of-order arrival, and delayed delivery. Both variants represent the same logical valid event set and must reconcile to the same ground truth.
   - Keep conflicting duplicate payloads and per-key timestamp regressions in separate quarantine test inputs; they are invalid and must not be applied or included in the ground truth.
   - As a generator self-check only, replay the valid event set independently with Pandas using the contract's per-key sequence semantics and compare that result with the separately maintained ground truth.
-- **Consequences:** Production Silver reconciliation can compare inventory_current against the independent ground-truth artifact at a common source cutoff. The Pandas replay is a separate generator test and is not substituted for the ground truth.
+- **Consequences:** Production Silver reconciliation compares the complete inventory_current state, including tombstones and last_seq, against the independent ground-truth artifact at a common source cutoff. The consumer-facing active view is checked separately after filtering deleted keys. The Pandas replay is a separate generator test and is not substituted for the ground truth.
 - **Validation evidence:** Generator tests must show baseline and messy variants have identical logical final state, duplicate/out-of-order delivery is idempotent, quarantined inputs do not affect expected state, and Pandas self-check matches the independent state.
 - **Constraint:** Do not derive the production expected-state artifact from Silver, Delta MERGE output, or a replay of the production pipeline.
 

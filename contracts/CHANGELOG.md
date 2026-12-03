@@ -16,6 +16,7 @@ Status: Draft, pending owner review.
 - Specify local Python deterministic generation, independent state-based inventory ground truth, clean and messy delivery variants, quarantined invalid test inputs, and a Pandas replay self-check.
 - Require at least one generated product name containing Water for the weather-related product rule.
 - Define a monitoring metric for allowed sequence gaps; gaps remain non-quarantining.
+- Clarify that production reconciliation compares the complete Silver current state including tombstones and last_seq against the independent ground truth; the active-only consumer view is separate.
 - Restore the synthetic product catalog rule `unit_price > unit_cost`; realized sales margin may still be negative after discounts/promotions.
 
 ## 0.2.0

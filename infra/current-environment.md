@@ -16,7 +16,7 @@ This page records the environment details confirmed during setup. Re-check live 
 
 - Containers: raw, curated, delta.
 - Raw source directories: erp, fx, online, pos, weather.
-- Delta directories: bronze, silver, gold.
+- Delta directories: **verified present by Azure CLI** in the `delta` filesystem: `bronze/`, `silver/`, and `gold/` (all returned `isDirectory = true`). This confirms directory existence only; it does not confirm that Delta tables or data files have been written into them.
 - Curated is intentionally reserved for published/exported outputs when needed.
 
 Do not remove Synapse-managed folders under Raw. Do not duplicate Delta tables into Curated without an explicit publishing requirement.

@@ -53,12 +53,20 @@ dataset_profile:
         - messy_cdc_events
         - inventory_ground_truth
         - quarantined_test_events
+        - inventory_cdc_test_scenarios
       ground_truth_rule: >-
         Maintain an authoritative in-memory product-store inventory state and
         update it directly as business changes are generated. Emit each CDC event
         from the corresponding state transition. Persist the final state as a
         separate ground-truth artifact; do not derive it by replaying or sorting
         the generated CDC event file.
+      injected_cdc_scenarios:
+        - "D seq=110 followed by late U seq=105; the delete must remain effective."
+        - "Same-payload duplicate replay; state must remain unchanged."
+        - "Conflicting payload for the same key and seq; quarantine the conflict."
+        - "Timestamp regression as seq increases; quarantine the regressing event."
+        - "D followed by a higher-seq I; the pair is reintroduced."
+        - "A mid-window product-store introduction begins with I seq=1 at its effective introduction time, with no earlier event."
       dataset_variants:
         baseline: "Valid events in deterministic source sequence order, without injected delivery duplicates."
         messy: "Same logical valid event set and same expected final state as baseline, but with same-payload duplicates, out-of-order arrival, and delayed delivery injected."
@@ -315,7 +323,7 @@ reference_entities:
 derived_tables:
   inventory_current:
     layer: silver
-    source: inventory_inventory_cdc_change_record
+    source: inventory_cdc_change_record
     grain: one_current_state_per_product_store_key_including_tombstones
     primary_key:
       - product_id
@@ -330,7 +338,8 @@ derived_tables:
       - "Keep tombstone rows in Silver to prevent late older events from resurrecting deleted keys."
       - "The consumer-facing current inventory view filters is_deleted = false."
       - "Do not physically delete the Silver key while its tombstone is needed for ordering protection."
-      - "Reconciliation compares active current state only (is_deleted = false) at the same source watermark/cutoff."
+      - "Reconciliation compares the complete Silver current-state key set, including tombstones, against inventory_ground_truth at the same source watermark/cutoff; compare product_id, store_id, is_deleted, last_seq, and quantity_on_hand when active."
+      - "Consumer-facing active inventory remains a separate view filtered to is_deleted = false."
 
   fact_inventory_snapshot:
     layer: gold

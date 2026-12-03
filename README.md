@@ -28,8 +28,6 @@ The exact schemas, keys, source paths, and validation rules will be defined in t
 | Wedad | Streaming, Lakehouse & Quality |
 | Habiba | dbt, KPIs & Analytics |
 
-Ahmed and Hamed remain team members, but their implementation assignments are currently out of scope due to availability. Their previous tasks are reassigned to the active owners; required source entities are not removed.
-
 See docs/team/ownership.md for responsibilities and handoffs.
 
 ## Architecture diagrams
