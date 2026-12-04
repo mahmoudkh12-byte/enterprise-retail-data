@@ -48,7 +48,7 @@ def validate_contract(contract_path: Path) -> dict[str, Any]:
     return contract
 
 
-def generate_master_data(rng: random.Random, cities: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
+def generate_master_data(rng: random.Random, cities: list[dict], product_count: int = 500, customers_count: int = 10000, stores_per_city: int = 2) -> tuple[list[dict], list[dict], list[dict]]:
     products = []
     categories = [
         ("Beverages", "Bottled Water"),
@@ -57,7 +57,7 @@ def generate_master_data(rng: random.Random, cities: list[dict]) -> tuple[list[d
         ("Household", "Cleaning"),
         ("Electronics", "Accessories"),
     ]
-    for i in range(1, 501):
+    for i in range(1, product_count + 1):
         category, subcategory = categories[(i - 1) % len(categories)]
         if i == 1:
             product_name = "Pure Water 1.5L"
@@ -81,7 +81,7 @@ def generate_master_data(rng: random.Random, cities: list[dict]) -> tuple[list[d
     store_no = 1
     for city_row in cities:
         city = city_row['city']
-        for local_no in (1, 2):
+        for local_no in range(1, stores_per_city + 1):
             created = datetime(2024, 1, 1, tzinfo=UTC) + timedelta(days=store_no * 7)
             stores.append({
                 "store_id": f"STR{store_no:03d}", "store_code": f"ST-{store_no:03d}",
@@ -97,7 +97,7 @@ def generate_master_data(rng: random.Random, cities: list[dict]) -> tuple[list[d
     customers = []
     first_names = ["Mona", "Omar", "Salma", "Youssef", "Nour", "Ali", "Farah", "Adam"]
     last_names = ["Hassan", "Mahmoud", "Ibrahim", "Kamal", "Mostafa", "Adel", "Samir"]
-    for i in range(1, 10001):
+    for i in range(1, customers_count + 1):
         created_date = date(2025, 1, 1) + timedelta(days=rng.randint(0, 600))
         created = datetime.combine(created_date, time(10, 0), UTC)
         updated = created + timedelta(days=rng.randint(0, 60))

@@ -1,0 +1,6 @@
+customer_id,customer_code,first_name,last_name,email,phone,gender,date_of_birth,country,city,address,registration_date,is_active,created_at,updated_at
+CUS000001,C-000001,Mona,Hassan,customer000001@example.invalid,+201000000001,Female,1990-01-01,Egypt,Cairo,Street 1,2025-01-01,True,2025-01-01T10:00:00Z,2025-01-02T10:00:00Z
+CUS000002,C-000002,Omar,Mahmoud,customer000002@example.invalid,+201000000002,Male,1988-02-02,Egypt,Giza,Street 2,2025-01-02,True,2025-01-02T10:00:00Z,2025-01-03T10:00:00Z
+CUS000003,C-000003,Salma,Ibrahim,,+201000000003,Female,1995-03-03,Egypt,Alexandria,Street 3,2025-01-03,True,2025-01-03T10:00:00Z,2025-01-04T10:00:00Z
+CUS000004,C-000004,Youssef,Kamal,customer000004@example.invalid,+201000000004,Male,1992-04-04,Egypt,Tanta,Street 4,2025-01-04,True,2025-01-04T10:00:00Z,2025-01-05T10:00:00Z
+CUS000005,C-000005,Nour,Adel,customer000005@example.invalid,+201000000005,Other,1998-05-05,Egypt,Mansoura,Street 5,2025-01-05,True,2025-01-05T10:00:00Z,2025-01-06T10:00:00Z

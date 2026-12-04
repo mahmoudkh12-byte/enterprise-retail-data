@@ -15,9 +15,42 @@
         "order_status_changed"
       ]
     },
-    "order_id": {"type": ["string", "null"]}
+    "event_timestamp": {"type": "string", "format": "date-time"},
+    "session_id": {"type": "string", "minLength": 1},
+    "customer_id": {"type": ["string", "null"]},
+    "product_id": {"type": ["string", "null"]},
+    "order_id": {"type": ["string", "null"]},
+    "sales_channel": {"type": "string", "enum": ["Website", "Mobile App"]},
+    "payment_method": {"type": ["string", "null"]},
+    "order_item_id": {"type": ["string", "null"]},
+    "quantity": {"type": ["number", "null"], "exclusiveMinimum": 0},
+    "unit_price": {"type": ["number", "null"], "minimum": 0},
+    "discount_amount": {"type": ["number", "null"], "minimum": 0},
+    "line_total": {"type": ["number", "null"], "minimum": 0},
+    "status": {
+      "type": ["string", "null"],
+      "enum": ["confirmed", "shipped", "delivered", "cancelled", null]
+    },
+    "event_sequence": {"type": ["integer", "null"], "minimum": 1}
   },
-  "required": ["event_id", "event_type"],
+  "required": [
+    "event_id",
+    "event_type",
+    "event_timestamp",
+    "session_id",
+    "customer_id",
+    "product_id",
+    "order_id",
+    "sales_channel",
+    "payment_method",
+    "order_item_id",
+    "quantity",
+    "unit_price",
+    "discount_amount",
+    "line_total",
+    "status",
+    "event_sequence"
+  ],
   "allOf": [
     {
       "if": {
@@ -25,12 +58,45 @@
         "required": ["event_type"]
       },
       "then": {
-        "required": ["order_id"],
+        "required": ["order_id", "status", "event_sequence"],
         "properties": {
-          "order_id": {"type": "string", "minLength": 1}
+          "order_id": {"type": "string", "minLength": 1},
+          "status": {
+            "type": "string",
+            "enum": ["confirmed", "shipped", "delivered", "cancelled"]
+          },
+          "event_sequence": {"type": "integer", "minimum": 1}
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {"event_type": {"const": "purchase"}},
+        "required": ["event_type"]
+      },
+      "then": {
+        "required": [
+          "order_id",
+          "customer_id",
+          "payment_method",
+          "order_item_id",
+          "quantity",
+          "unit_price",
+          "discount_amount",
+          "line_total"
+        ],
+        "properties": {
+          "order_id": {"type": "string", "minLength": 1},
+          "customer_id": {"type": "string", "minLength": 1},
+          "payment_method": {"type": "string", "minLength": 1},
+          "order_item_id": {"type": "string", "minLength": 1},
+          "quantity": {"type": "number", "exclusiveMinimum": 0},
+          "unit_price": {"type": "number", "minimum": 0},
+          "discount_amount": {"type": "number", "minimum": 0},
+          "line_total": {"type": "number", "minimum": 0}
         }
       }
     }
   ],
-  "additionalProperties": true
+  "additionalProperties": false
 }
