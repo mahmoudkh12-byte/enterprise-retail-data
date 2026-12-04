@@ -100,7 +100,7 @@ def test_pos_files_match_contract_and_include_five_delivery_cases():
 
 def test_clickstream_complete_order_cycle_and_json_schema():
     schema = json.loads((ROOT / "contracts" / "schemas" / "clickstream_event.schema.json").read_text(encoding="utf-8"))
-    validator = jsonschema.Draft202012Validator(schema)
+    validator = jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker())
     events = [
         json.loads(line)
         for line in (SAMPLE / "clickstream" / "clickstream_events.jsonl").read_text(encoding="utf-8").splitlines()
