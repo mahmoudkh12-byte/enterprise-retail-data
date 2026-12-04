@@ -1,0 +1,5 @@
+case_id,case_type,entity,business_key,expected_handling
+POS-CASE-01,exact_duplicate,pos_transaction_lines,POS-LINE-004,idempotent_deduplicate
+POS-CASE-02,late_delivery,pos_transactions,POS-TXN-004,retain_transaction_datetime_and_ingestion_time;reprocess_affected_sales_date
+POS-CASE-03,conflicting_duplicate,pos_transactions,POS-TXN-004,quarantine_conflicting_payload
+POS-CASE-04,unknown_product,pos_transaction_lines,POS-LINE-005,quarantine_unknown_product_reference

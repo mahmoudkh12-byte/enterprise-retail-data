@@ -1,0 +1,4 @@
+observation_date,city,latitude,longitude,temperature_mean,temperature_max,temperature_min,rainfall,weather_code,source_name,retrieved_at
+2026-09-01,Cairo,30.044400,31.235700,29.50,35.20,24.10,0.00,0,STATIC_FIXTURE_NOT_API,2026-12-04T00:00:00Z
+2026-09-01,Alexandria,31.200100,29.918700,27.80,31.00,24.90,0.00,1,STATIC_FIXTURE_NOT_API,2026-12-04T00:00:00Z
+2026-09-01,Shibin El Kom,30.558800,31.009500,29.10,34.00,24.00,0.00,0,STATIC_FIXTURE_NOT_API,2026-12-04T00:00:00Z

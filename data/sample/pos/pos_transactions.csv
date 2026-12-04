@@ -1,0 +1,6 @@
+transaction_id,store_id,customer_id,transaction_datetime,transaction_status,payment_method
+POS-TXN-001,STR001,CUS000001,2026-09-03T10:15:00Z,completed,cash
+POS-TXN-002,STR001,,2026-09-03T11:20:00Z,completed,card
+POS-TXN-003,STR001,CUS000002,2026-09-04T09:05:00Z,cancelled,card
+POS-TXN-004,STR001,CUS000003,2026-09-02T15:00:00Z,completed,wallet
+POS-TXN-004,STR001,CUS000003,2026-09-02T15:00:00Z,completed,card

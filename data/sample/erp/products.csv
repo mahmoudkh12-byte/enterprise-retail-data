@@ -1,0 +1,6 @@
+product_id,sku,product_name,description,category,subcategory,brand,unit_price,unit_cost,currency_code,unit_of_measure,is_active,created_at,updated_at
+PRD00001,SKU-00001,Pure Water 1.5L,Synthetic bottled water product,Beverages,Bottled Water,Brand 01,25.00,15.00,EGP,unit,True,2025-02-01T10:00:00Z,2025-02-02T10:00:00Z
+PRD00002,SKU-00002,Food Product 002,Synthetic snacks product,Food,Snacks,Brand 02,40.00,28.00,EGP,unit,True,2025-02-03T10:00:00Z,2025-02-04T10:00:00Z
+PRD00003,SKU-00003,Personal Product 003,Synthetic skin care product,Personal Care,Skin Care,Brand 03,15.00,9.00,EGP,unit,True,2025-02-05T10:00:00Z,2025-02-06T10:00:00Z
+PRD00004,SKU-00004,Household Product 004,Synthetic cleaning product,Household,Cleaning,Brand 04,12.50,8.00,EGP,unit,True,2025-02-07T10:00:00Z,2025-02-08T10:00:00Z
+PRD00005,SKU-00005,Electronics Product 005,Synthetic accessories product,Electronics,Accessories,Brand 05,250.00,180.00,EGP,unit,True,2025-02-09T10:00:00Z,2025-02-10T10:00:00Z

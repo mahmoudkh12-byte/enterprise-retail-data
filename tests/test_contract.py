@@ -5,7 +5,7 @@ import jsonschema
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-CONTRACT_PATH = ROOT / "contracts" / "data_contract.template.yaml"
+CONTRACT_PATH = ROOT / "contracts" / "data_contract.yaml"
 CLICKSTREAM_SCHEMA_PATH = ROOT / "contracts" / "schemas" / "clickstream_event.schema.json"
 
 
@@ -19,72 +19,51 @@ def load_clickstream_schema():
         return json.load(schema_file)
 
 
-def test_contract_yaml_is_a_mapping_with_required_sections():
+def test_canonical_contract_yaml_is_a_mapping_with_required_sections():
     contract = load_contract()
-
     assert isinstance(contract, dict)
-    assert {"contract", "ownership", "sources", "tables"} <= contract.keys()
+    assert {"contract", "ownership", "sources", "source_entities"} <= contract.keys()
 
 
-def test_contract_metadata_and_conventions_are_defined():
+def test_canonical_contract_is_phase_one_v040():
     contract = load_contract()
-    metadata = contract["contract"]
-
-    assert metadata["name"] == "enterprise_retail_data_platform"
-    assert metadata["version"]
-    assert metadata["status"] in {"draft", "approved"}
-    assert metadata["conventions"]["naming"] == "snake_case"
-    assert metadata["conventions"]["timestamp_timezone"] == "UTC"
+    assert contract["contract"]["name"] == "enterprise_retail_data_platform"
+    assert contract["contract"]["version"] == "0.4.0"
+    assert contract["dataset_profile"]["phase_1"]["currencies"] == ["EGP", "USD"]
+    assert contract["dataset_profile"]["phase_1"]["window_start_date"] == "2026-09-01"
+    assert contract["dataset_profile"]["phase_1"]["window_end_exclusive"] == "2026-11-30"
 
 
-def test_each_source_has_a_name_and_ingestion_pattern():
+def test_each_canonical_source_has_a_name_and_ingestion_pattern():
     contract = load_contract()
-
     assert isinstance(contract["sources"], list)
-    assert contract["sources"]
-
+    source_names = set()
     for source in contract["sources"]:
         assert source["name"]
         assert source["ingestion_pattern"]
         assert source["status"]
+        source_names.add(source["name"])
+    assert {"erp_master", "erp_cdc", "pos", "fx_api", "weather_api", "online_events"} <= source_names
 
 
-def test_expected_phase_one_sources_are_present():
-    contract = load_contract()
-    source_names = {source["name"] for source in contract["sources"]}
-
-    assert {
-        "erp_master",
-        "erp_cdc",
-        "pos",
-        "fx_api",
-        "weather_api",
-        "online_events",
-    } <= source_names
+def test_canonical_source_entities_define_columns_and_primary_keys():
+    entities = load_contract()["source_entities"]
+    for entity_name in ("products", "stores", "customers", "pos_transactions",
+                        "pos_transaction_lines", "clickstream_event", "fx_rates",
+                        "weather_observations"):
+        entity = entities[entity_name]
+        assert entity["primary_key"]
+        assert entity["columns"]
+        column_names = [column["name"] for column in entity["columns"]]
+        assert len(column_names) == len(set(column_names))
 
 
 def test_order_status_changed_requires_non_empty_order_id():
     validator = jsonschema.Draft202012Validator(load_clickstream_schema())
-
-    valid_event = {
-        "event_id": "EVT-002",
-        "event_type": "order_status_changed",
-        "order_id": "ORD-001",
-    }
-    missing_order_id = {
-        "event_id": "EVT-003",
-        "event_type": "order_status_changed",
-    }
-    empty_order_id = {
-        "event_id": "EVT-004",
-        "event_type": "order_status_changed",
-        "order_id": "",
-    }
-    unrelated_event = {
-        "event_id": "EVT-005",
-        "event_type": "page_view",
-    }
-
+    valid_event = {"event_id": "EVT-002", "event_type": "order_status_changed", "order_id": "ORD-001"}
+    missing_order_id = {"event_id": "EVT-003", "event_type": "order_status_changed"}
+    empty_order_id = {"event_id": "EVT-004", "event_type": "order_status_changed", "order_id": ""}
+    unrelated_event = {"event_id": "EVT-005", "event_type": "page_view"}
     assert validator.is_valid(valid_event)
     assert not validator.is_valid(missing_order_id)
     assert not validator.is_valid(empty_order_id)
