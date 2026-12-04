@@ -3,3 +3,4 @@ POS-CASE-01,exact_duplicate,pos_transaction_lines,POS-LINE-004,idempotent_dedupl
 POS-CASE-02,late_delivery,pos_transactions,POS-TXN-004,retain_transaction_datetime_and_ingestion_time;reprocess_affected_sales_date
 POS-CASE-03,conflicting_duplicate,pos_transactions,POS-TXN-004,quarantine_conflicting_payload
 POS-CASE-04,unknown_product,pos_transaction_lines,POS-LINE-005,quarantine_unknown_product_reference
+POS-CASE-05,invalid_total,pos_transaction_lines,POS-LINE-006,quarantine_invalid_total
