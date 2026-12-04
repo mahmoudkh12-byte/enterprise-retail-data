@@ -60,10 +60,35 @@ def test_canonical_source_entities_define_columns_and_primary_keys():
 
 def test_order_status_changed_requires_non_empty_order_id():
     validator = jsonschema.Draft202012Validator(load_clickstream_schema())
-    valid_event = {"event_id": "EVT-002", "event_type": "order_status_changed", "order_id": "ORD-001"}
-    missing_order_id = {"event_id": "EVT-003", "event_type": "order_status_changed"}
-    empty_order_id = {"event_id": "EVT-004", "event_type": "order_status_changed", "order_id": ""}
-    unrelated_event = {"event_id": "EVT-005", "event_type": "page_view"}
+    base_event = {
+        "event_id": "EVT-002",
+        "event_type": "order_status_changed",
+        "event_timestamp": "2026-09-10T08:04:00Z",
+        "session_id": "SES-001",
+        "customer_id": None,
+        "product_id": None,
+        "order_id": "ORD-001",
+        "sales_channel": "Website",
+        "payment_method": None,
+        "order_item_id": None,
+        "quantity": None,
+        "unit_price": None,
+        "discount_amount": None,
+        "line_total": None,
+        "status": "confirmed",
+        "event_sequence": 1,
+    }
+    valid_event = dict(base_event)
+    missing_order_id = {**base_event, "event_id": "EVT-003"}
+    missing_order_id.pop("order_id")
+    empty_order_id = {**base_event, "event_id": "EVT-004", "order_id": ""}
+    unrelated_event = {
+        **base_event,
+        "event_id": "EVT-005",
+        "event_type": "page_view",
+        "status": None,
+        "event_sequence": None,
+    }
     assert validator.is_valid(valid_event)
     assert not validator.is_valid(missing_order_id)
     assert not validator.is_valid(empty_order_id)
