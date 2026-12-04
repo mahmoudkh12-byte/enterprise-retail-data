@@ -144,3 +144,22 @@ def test_sample_generator_defaults_to_small_profile():
         assert summary["sample_mode"] is True
         assert summary["counts"] == {"products": 5, "stores": 10, "customers": 5}
         assert (Path(directory) / "erp" / "products.csv").exists()
+
+def test_clickstream_schema_rejects_bad_timestamp_sequence_and_unknown_fields():
+    schema = json.loads((ROOT / "contracts" / "schemas" / "clickstream_event.schema.json").read_text(encoding="utf-8"))
+    validator = jsonschema.Draft202012Validator(
+        schema,
+        format_checker=jsonschema.FormatChecker(),
+    )
+    event = json.loads(
+        (SAMPLE / "clickstream" / "clickstream_events.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
+
+    bad_timestamp = {**event, "event_timestamp": "not-a-timestamp"}
+    assert list(validator.iter_errors(bad_timestamp))
+
+    bad_sequence = {**event, "event_sequence": "first"}
+    assert list(validator.iter_errors(bad_sequence))
+
+    unknown_field = {**event, "uncontracted_field": "not-allowed"}
+    assert list(validator.iter_errors(unknown_field))
