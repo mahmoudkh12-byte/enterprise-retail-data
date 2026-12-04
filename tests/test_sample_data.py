@@ -43,14 +43,14 @@ def test_erp_sample_files_match_canonical_contract():
     assert {row["store_type"] for row in stores} == {"Physical"}
 
 
-def test_pos_files_match_contract_and_include_four_delivery_cases():
+def test_pos_files_match_contract_and_include_five_delivery_cases():
     headers = read_csv(SAMPLE / "pos" / "pos_transactions.csv")
     lines = read_csv(SAMPLE / "pos" / "pos_transaction_lines.csv")
     cases = read_csv(SAMPLE / "pos" / "pos_fixture_cases.csv")
     assert_columns_match_contract(headers, "pos_transactions")
     assert_columns_match_contract(lines, "pos_transaction_lines")
     assert {row["case_type"] for row in cases} == {
-        "exact_duplicate", "late_delivery", "conflicting_duplicate", "unknown_product"
+        "exact_duplicate", "late_delivery", "conflicting_duplicate", "unknown_product", "invalid_total"
     }
     repeated_lines = [row for row in lines if row["transaction_line_id"] == "POS-LINE-004"]
     assert len(repeated_lines) == 2 and repeated_lines[0] == repeated_lines[1]
@@ -61,7 +61,25 @@ def test_pos_files_match_contract_and_include_four_delivery_cases():
     assert len(unknown_product_lines) == 1
     metadata = read_csv(SAMPLE / "pos" / "pos_ingestion_metadata.csv")
     assert any(row["delivery_note"] == "late_file_delivery_fixture" for row in metadata)
+
+    invalid_total_case = next(row for row in cases if row["case_type"] == "invalid_total")
+    invalid_total_rows = [
+        row for row in lines
+        if row["transaction_line_id"] == invalid_total_case["business_key"]
+    ]
+    assert len(invalid_total_rows) == 1
+    invalid_row = invalid_total_rows[0]
+    calculated_total = round(
+        float(invalid_row["quantity"]) * float(invalid_row["unit_price"])
+        - float(invalid_row["discount_amount"]), 2
+    )
+    assert round(float(invalid_row["line_total"]), 2) != calculated_total
+    assert invalid_total_case["expected_handling"] == "quarantine_invalid_total"
+
+    # Every non-invalid-total fixture line must satisfy the POS amount formula.
     for row in lines:
+        if row["transaction_line_id"] == invalid_total_case["business_key"]:
+            continue
         expected = round(float(row["quantity"]) * float(row["unit_price"]) - float(row["discount_amount"]), 2)
         assert round(float(row["line_total"]), 2) == expected
         assert row["currency_code"] == "EGP"
@@ -78,7 +96,12 @@ def test_clickstream_complete_order_cycle_and_json_schema():
     assert len(events) == 7
     assert len({event["event_id"] for event in events}) == len(events)
     assert all(event.get("order_id") for event in events)
-    assert all(validator.is_valid(event) for event in events)
+    # Validate each complete event against the checked-in canonical JSON Schema.
+    errors = {
+        event["event_id"]: list(validator.iter_errors(event))
+        for event in events
+    }
+    assert all(not event_errors for event_errors in errors.values()), errors
     status_events = [event for event in events if event["event_type"] == "order_status_changed"]
     assert [event["status"] for event in status_events] == ["confirmed", "shipped", "delivered"]
     assert [event["event_sequence"] for event in status_events] == [1, 2, 3]
