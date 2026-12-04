@@ -147,9 +147,21 @@ def test_sample_generator_defaults_to_small_profile():
 
 def test_clickstream_schema_rejects_bad_timestamp_sequence_and_unknown_fields():
     schema = json.loads((ROOT / "contracts" / "schemas" / "clickstream_event.schema.json").read_text(encoding="utf-8"))
+    format_checker = jsonschema.FormatChecker()
+
+    def valid_datetime(value):
+        from datetime import datetime
+
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        return parsed.tzinfo is not None
+
+    format_checker.checks("date-time")(valid_datetime)
     validator = jsonschema.Draft202012Validator(
         schema,
-        format_checker=jsonschema.FormatChecker(),
+        format_checker=format_checker,
     )
     event = json.loads(
         (SAMPLE / "clickstream" / "clickstream_events.jsonl").read_text(encoding="utf-8").splitlines()[0]
