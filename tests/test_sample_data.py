@@ -74,15 +74,28 @@ def test_pos_files_match_contract_and_include_five_delivery_cases():
         - float(invalid_row["discount_amount"]), 2
     )
     assert round(float(invalid_row["line_total"]), 2) != calculated_total
-    assert invalid_total_case["expected_handling"] == "quarantine_invalid_total"
 
-    # Every non-invalid-total fixture line must satisfy the POS amount formula.
+    # Exercise the fixture's validation/quarantine rule: only mismatched totals
+    # are isolated; all other lines remain accepted.
+    accepted_line_ids = []
+    quarantined = {}
     for row in lines:
-        if row["transaction_line_id"] == invalid_total_case["business_key"]:
-            continue
-        expected = round(float(row["quantity"]) * float(row["unit_price"]) - float(row["discount_amount"]), 2)
-        assert round(float(row["line_total"]), 2) == expected
+        expected = round(
+            float(row["quantity"]) * float(row["unit_price"])
+            - float(row["discount_amount"]), 2
+        )
+        actual = round(float(row["line_total"]), 2)
+        if actual != expected:
+            quarantined[row["transaction_line_id"]] = "invalid_total"
+        else:
+            accepted_line_ids.append(row["transaction_line_id"])
         assert row["currency_code"] == "EGP"
+
+    assert quarantined == {
+        invalid_total_case["business_key"]: "invalid_total"
+    }
+    assert invalid_total_case["expected_handling"] == "quarantine_invalid_total"
+    assert invalid_total_case["business_key"] not in accepted_line_ids
 
 
 def test_clickstream_complete_order_cycle_and_json_schema():
