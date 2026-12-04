@@ -153,7 +153,7 @@ def test_clickstream_schema_rejects_bad_timestamp_sequence_and_unknown_fields():
         from datetime import datetime
 
         try:
-            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(value)
         except ValueError:
             return False
         return parsed.tzinfo is not None
