@@ -4,7 +4,7 @@
 contract:
   name: enterprise_retail_data_platform
   version: "0.4.0"
-  status: draft
+  status: approved
   description: >-
     Canonical Phase 1 retail data contract covering synthetic ERP, POS, and
     clickstream/online events plus externally sourced FX and historical weather.
