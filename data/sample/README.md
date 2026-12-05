@@ -17,7 +17,9 @@ This directory is a small review fixture, not a full Phase 1 production-ingestio
 
 ## Full Phase 1 generator outputs
 
-The full generator writes to `local_data/phase1` (not this sample directory). In addition to ERP and inventory outputs, it creates partitioned daily POS files under `pos/daily/branch_id=.../business_date=.../`, supporting POS reference files, `master/customer_duplicate_candidates.csv`, mixed-format duplicate customer rows in `master/customers.csv`, and `problems_manifest.csv`. The duplicate candidate phone formats are derived from each generated customer's own mobile number; the duplicate rows are tagged individually in the manifest.
+The full generator writes to `local_data/phase1` (not this sample directory). In addition to ERP and inventory outputs, it creates partitioned daily POS files under `pos/daily/branch_id=.../business_date=.../`, supporting POS reference files, `master/customer_duplicate_candidates.csv`, customer identity test cases in `master/customers.csv`, and `problems_manifest.csv`.
+
+Customer matching ignores email completely and uses only normalized phone plus normalized full name. Same phone and same name is a true duplicate to merge (`true_duplicate_to_merge`); same phone but different name is a shared phone, so keep both and tag `shared_phone_not_duplicate`. The generated customer cases include both classifications, with phone formats `01x`, `+20`, and `0020`; each candidate row is tagged in the manifest. See [the generator guide](../../docs/generator/README.md) for the exact normalization and resolution rule.
 
 The full output also includes isolated `failure_tests/` fixtures and a local `derived/fact_inventory_snapshot.csv`. Neither directory is part of the Raw upload set. See [the generator guide](../../docs/generator/README.md) for the complete output inventory and upload boundary.
 
