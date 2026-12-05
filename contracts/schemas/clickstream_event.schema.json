@@ -78,6 +78,7 @@
         "required": [
           "order_id",
           "customer_id",
+          "product_id",
           "payment_method",
           "order_item_id",
           "quantity",
@@ -88,6 +89,7 @@
         "properties": {
           "order_id": {"type": "string", "minLength": 1},
           "customer_id": {"type": "string", "minLength": 1},
+          "product_id": {"type": "string", "minLength": 1},
           "payment_method": {"type": "string", "minLength": 1},
           "order_item_id": {"type": "string", "minLength": 1},
           "quantity": {"type": "number", "exclusiveMinimum": 0},
