@@ -140,9 +140,31 @@ def generate_master_data(rng: random.Random, cities: list[dict], product_count: 
     return products, stores, customers
 
 
+def normalize_customer_phone(phone: str) -> str:
+    """Normalize Egyptian 01x, +20, and 0020 mobile formats to the same digits."""
+    digits = "".join(character for character in phone if character.isdigit())
+    if digits.startswith("0020"):
+        return digits[4:]
+    if digits.startswith("20"):
+        return digits[2:]
+    if digits.startswith("0"):
+        return digits[1:]
+    return digits
+
+
+def normalize_customer_name(first_name: str, last_name: str) -> str:
+    """Normalize the full name using case-folding and collapsed whitespace."""
+    return " ".join(f"{first_name} {last_name}".casefold().split())
+
+
 def inject_customer_phone_duplicates(customers: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Add deterministic duplicate customer rows using equivalent Egyptian phone formats."""
+    """Add deterministic true-duplicate and shared-phone customer test cases.
+
+    Email is intentionally not read or used. Identity matching uses normalized
+    phone plus normalized full name only.
+    """
     format_names = ("national", "plus20", "0020")
+    first_names = ["Mona", "Omar", "Salma", "Youssef", "Nour", "Ali", "Farah", "Adam"]
     candidates = []
     for candidate_no, customer_index in enumerate(range(0, min(200, len(customers)), 20), start=1):
         original = customers[customer_index]
@@ -158,24 +180,44 @@ def inject_customer_phone_duplicates(customers: list[dict[str, Any]]) -> list[di
             "0020": f"0020{digits}",
         }
         original_format = format_names[(candidate_no - 1) % len(format_names)]
-        duplicate_format = format_names[candidate_no % len(format_names)]
+        candidate_format = format_names[candidate_no % len(format_names)]
         original["phone"] = phone_values[original_format]
 
-        duplicate = dict(original)
-        duplicate_customer_id = f"DUP{original['customer_id']}"
-        duplicate["customer_id"] = duplicate_customer_id
-        duplicate["customer_code"] = f"DUP-{original['customer_code']}"
-        duplicate["phone"] = phone_values[duplicate_format]
-        customers.append(duplicate)
+        candidate = dict(original)
+        candidate_customer_id = f"DUP{original['customer_id']}"
+        candidate["customer_id"] = candidate_customer_id
+        candidate["customer_code"] = f"DUP-{original['customer_code']}"
+        candidate["phone"] = phone_values[candidate_format]
 
+        if candidate_no % 2 == 0:
+            match_type = "shared_phone_not_duplicate"
+            candidate_first_name = next(
+                name for name in first_names
+                if normalize_customer_name(name, candidate["last_name"])
+                != normalize_customer_name(original["first_name"], original["last_name"])
+            )
+            candidate["first_name"] = candidate_first_name
+            expected_action = "keep_both_and_tag_shared_phone_not_duplicate"
+        else:
+            match_type = "true_duplicate_to_merge"
+            expected_action = "merge_duplicate_customer"
+
+        customers.append(candidate)
         candidates.append({
+            "match_type": match_type,
+            "expected_action": expected_action,
             "customer_id": original["customer_id"],
-            "duplicate_customer_id": duplicate_customer_id,
+            "candidate_customer_id": candidate_customer_id,
+            "normalized_phone": normalize_customer_phone(original["phone"]),
+            "original_name": f"{original['first_name']} {original['last_name']}",
+            "candidate_name": f"{candidate['first_name']} {candidate['last_name']}",
+            "original_phone": original["phone"],
+            "candidate_phone": candidate["phone"],
             "phone_national": phone_values["national"],
             "phone_plus20": phone_values["plus20"],
             "phone_0020": phone_values["0020"],
             "original_phone_format": original_format,
-            "duplicate_phone_format": duplicate_format,
+            "candidate_phone_format": candidate_format,
         })
     return candidates
 
@@ -570,15 +612,14 @@ def generate_pos_sources(output_dir: Path, products: list[dict[str, Any]],
     )
     for candidate in customer_duplicate_candidates:
         manifest.append({
-            "problem_id": "duplicate_customer_phone_formats",
+            "problem_id": candidate["match_type"],
             "artifact_path": "master/customers.csv",
-            "record_id": candidate["duplicate_customer_id"],
+            "record_id": candidate["candidate_customer_id"],
             "injected_rate": 1.0,
             "details": (
-                f"Duplicate of {candidate['customer_id']}; equivalent mobile number "
-                f"uses {candidate['duplicate_phone_format']} format "
-                f"({candidate['phone_national']}, {candidate['phone_plus20']}, "
-                f"{candidate['phone_0020']})."
+                f"Compared with {candidate['customer_id']} using normalized phone "
+                f"and normalized full name only; email is ignored. "
+                f"Expected action: {candidate['expected_action']}."
             ),
         })
     manifest.extend([
