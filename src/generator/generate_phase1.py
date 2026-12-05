@@ -34,10 +34,16 @@ def write_csv(path: Path, rows: list[dict[str, Any]], fields: list[str]) -> None
 def validate_contract(contract_path: Path) -> dict[str, Any]:
     with contract_path.open(encoding="utf-8") as handle:
         contract = yaml.safe_load(handle)
-    assert contract["contract"]["version"] in {"0.3.0", "0.4.0"}
-    assert contract["dataset_profile"]["phase_1"]["products"] == 500
-    assert contract["dataset_profile"]["phase_1"]["stores"] == 20
-    assert contract["dataset_profile"]["phase_1"]["customers"] == 10000
+    assert contract["contract"]["version"] == "0.4.0"
+    assert contract["contract"]["status"] == "approved"
+    profile = contract["dataset_profile"]["phase_1"]
+    assert profile["products"] == 500
+    assert profile["stores"] == 20
+    assert profile["customers"] == 10000
+    assert profile["window_start_date"] == WINDOW_START.date().isoformat()
+    assert profile["window_end_exclusive"] == WINDOW_END.date().isoformat()
+    assert profile["initial_inventory_load_timestamp_utc"] == iso_utc(INITIAL_TS)
+    assert profile["expected_snapshot_count"] == 13
     cities = contract["reference_entities"]["city_coordinates"]["rows"]
     assert len(cities) == 10
     assert len({row["city"] for row in cities}) == 10
@@ -245,9 +251,27 @@ def build_cdc_test_scenarios() -> list[dict[str, Any]]:
 
 def pandas_replay(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     frame = pd.DataFrame(events)
+    key_cols = ["product_id", "store_id", "seq"]
+    payload_cols = ["op", "ts", "quantity_on_hand"]
+
+    # Identical deliveries are idempotent; conflicting payloads are invalid.
+    payload_counts = frame.groupby(key_cols, dropna=False)[payload_cols].apply(
+        lambda group: len(group.drop_duplicates())
+    )
+    if (payload_counts > 1).any():
+        raise ValueError("Conflicting payloads found for the same product-store sequence.")
+
     frame["seq"] = frame["seq"].astype("int64")
+    frame = frame.drop_duplicates(key_cols, keep="first")
+    frame["ts_parsed"] = pd.to_datetime(frame["ts"], utc=True, errors="coerce")
+    if frame["ts_parsed"].isna().any():
+        raise ValueError("Invalid CDC event timestamp found.")
+
     frame = frame.sort_values(["product_id", "store_id", "seq"], kind="stable")
-    frame = frame.drop_duplicates(["product_id", "store_id", "seq"], keep="first")
+    previous_ts = frame.groupby(["product_id", "store_id"])["ts_parsed"].shift()
+    if (frame["ts_parsed"] < previous_ts).any():
+        raise ValueError("Timestamp regression found as sequence increases.")
+
     latest = frame.groupby(["product_id", "store_id"], as_index=False, sort=True).tail(1)
     result = []
     for row in latest.to_dict("records"):
@@ -267,6 +291,87 @@ def count_sequence_gaps(events: list[dict[str, Any]]) -> int:
     return sum(max(values) - len(values) for values in by_key.values() if values)
 
 
+
+
+def generate_inventory_snapshots(
+    events: list[dict[str, Any]],
+    products: list[dict[str, Any]],
+    stores: list[dict[str, Any]],
+    contract: dict[str, Any],
+    seed: int,
+) -> list[dict[str, Any]]:
+    """Build the local Gold snapshot artifact; this file is not an ERP Raw input."""
+    profile = contract["dataset_profile"]["phase_1"]
+    first_date = date.fromisoformat(profile["first_snapshot_date"])
+    last_date = date.fromisoformat(profile["last_snapshot_date"])
+    expected_count = int(profile["expected_snapshot_count"])
+    cutoff_time = time.fromisoformat(profile["inventory_snapshot_cutoff_utc"])
+
+    snapshot_dates = []
+    current_date = first_date
+    while current_date <= last_date:
+        snapshot_dates.append(current_date)
+        current_date += timedelta(days=7)
+    if len(snapshot_dates) != expected_count:
+        raise AssertionError(
+            f"Contract expects {expected_count} weekly snapshots; derived {len(snapshot_dates)}."
+        )
+
+    # Separate RNG keeps existing master/CDC output stable for the same seed.
+    snapshot_rng = random.Random(seed ^ 0x5EED2026)
+    reorder_by_product = {
+        product["product_id"]: round(snapshot_rng.uniform(0, 100), 3)
+        for product in products
+    }
+    product_cost = {product["product_id"]: product["unit_cost"] for product in products}
+    known_products = set(product_cost)
+    known_stores = {store["store_id"] for store in stores}
+
+    by_key: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for event in events:
+        key = (event["product_id"], event["store_id"])
+        if key[0] not in known_products or key[1] not in known_stores:
+            raise AssertionError(f"CDC event references unknown product-store key: {key}")
+        by_key[key].append(event)
+
+    for key_events in by_key.values():
+        key_events.sort(key=lambda event: int(event["seq"]))
+        for event in key_events:
+            event["_parsed_ts"] = datetime.fromisoformat(
+                event["ts"].replace("Z", "+00:00")
+            ).astimezone(UTC)
+
+    snapshots = []
+    for snapshot_date in snapshot_dates:
+        cutoff = datetime.combine(snapshot_date, cutoff_time, tzinfo=UTC)
+        for (product_id, store_id), key_events in sorted(by_key.items()):
+            eligible = [event for event in key_events if event["_parsed_ts"] <= cutoff]
+            if not eligible:
+                continue
+            latest = eligible[-1]
+            if latest["op"] == "D":
+                continue
+
+            quantity_on_hand = float(latest["quantity_on_hand"])
+            quantity_reserved = round(
+                snapshot_rng.uniform(0, quantity_on_hand), 3
+            )
+            if quantity_reserved > quantity_on_hand:
+                raise AssertionError("Generated quantity_reserved exceeds quantity_on_hand.")
+
+            snapshots.append({
+                "snapshot_date": snapshot_date.isoformat(),
+                "product_id": product_id,
+                "store_id": store_id,
+                "quantity_on_hand": f"{quantity_on_hand:.3f}",
+                "quantity_reserved": f"{quantity_reserved:.3f}",
+                "reorder_level": f"{reorder_by_product[product_id]:.3f}",
+                "unit_cost": product_cost[product_id],
+            })
+
+    return snapshots
+
+
 def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]:
     contract = validate_contract(contract_path)
     rng = random.Random(seed)
@@ -276,6 +381,9 @@ def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]
     messy = build_messy_delivery(baseline, rng)
     quarantine = build_quarantine_inputs(baseline)
     test_scenarios = build_cdc_test_scenarios()
+    inventory_snapshots = generate_inventory_snapshots(
+        baseline, products, stores, contract, seed
+    )
 
     replayed = pandas_replay(baseline)
     if replayed != truth:
@@ -295,6 +403,15 @@ def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]
               CDC_FIELDS + ["test_case"])
     write_csv(output_dir / "inventory" / "inventory_cdc_test_scenarios.csv", test_scenarios,
               ["scenario_id", "arrival_order"] + CDC_FIELDS + ["expected_behavior"])
+    # Derived Gold artifact for local validation only; do not upload this file to Raw.
+    write_csv(
+        output_dir / "derived" / "fact_inventory_snapshot.csv",
+        inventory_snapshots,
+        [
+            "snapshot_date", "product_id", "store_id", "quantity_on_hand",
+            "quantity_reserved", "reorder_level", "unit_cost",
+        ],
+    )
 
     summary = {
         "contract_version": contract["contract"]["version"],
@@ -302,6 +419,10 @@ def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]
         "products": len(products), "stores": len(stores), "customers": len(customers),
         "baseline_events": len(baseline), "messy_deliveries": len(messy),
         "ground_truth_keys": len(truth), "quarantine_fixtures": len(quarantine),
+        "inventory_snapshot_rows": len(inventory_snapshots),
+        "inventory_snapshot_expected_rows_assumption": int(
+            contract["dataset_profile"]["phase_1"]["inventory_snapshot_rows"]["expected_value"]
+        ),
         "explicit_cdc_test_scenario_rows": len(test_scenarios),
         "sequence_gaps": count_sequence_gaps(baseline),
         "water_named_products": sum("water" in p["product_name"].lower() for p in products),
