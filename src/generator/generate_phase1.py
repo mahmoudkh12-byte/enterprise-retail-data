@@ -34,8 +34,8 @@ def write_csv(path: Path, rows: list[dict[str, Any]], fields: list[str]) -> None
 def validate_contract(contract_path: Path) -> dict[str, Any]:
     with contract_path.open(encoding="utf-8") as handle:
         contract = yaml.safe_load(handle)
-    assert contract["contract"]["version"] == "0.4.0"
-    assert contract["contract"]["status"] == "approved"
+    assert contract["contract"]["version"] == "0.5.0"
+    assert contract["contract"]["status"] == "draft"
     profile = contract["dataset_profile"]["phase_1"]
     assert profile["products"] == 500
     assert profile["stores"] == 20

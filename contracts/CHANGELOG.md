@@ -1,5 +1,18 @@
 # Data Contract Changelog
 
+## 0.5.0 — 2026-12-05
+
+Status: Draft, pending owner review and validation.
+
+- Improve synthetic Egyptian retail master data with adult-only customer ages (18–75), weighted gender distribution, and category-based EGP price/cost bands.
+- Write CSV files as UTF-8 without BOM.
+- Add deterministic synthetic POS branch/day files, configurable test issue rates, and a row-level `problems_manifest.csv` covering late/missing/duplicate deliveries, invalid prices/items/dates, orphan returns, cashier cancellation anomalies, price history, promotions, inventory count gaps, duplicate phone formats, missing categories, and CDC delivery disorder.
+- Add Black Friday in-window uplift and a Ramadan reference outside the Sep–Nov 2026 Phase 1 window.
+- Add isolated schema-change, two-date-file, and 100 MiB large-file failure fixtures.
+- Classify customer names and phone as PII requiring masking in Silver/Gold; define branch/date and snapshot-date partition keys.
+- Add local row-count and SHA-256 reconciliation for comparing pre-upload files with post-download copies.
+
+
 ## 0.4.0 — 2026-12-04
 
 - Contract status promoted from `draft` to `approved` for Phase 1 (v0.4.0).
