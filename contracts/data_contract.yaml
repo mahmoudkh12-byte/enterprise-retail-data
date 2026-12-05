@@ -1,10 +1,10 @@
 # Enterprise Retail Data Platform — Data Contract
-# Review candidate. Do not treat as implementation-complete until owner review and PR approval.
+# Approved Phase 1 data contract; implementation status is tracked per source below.
 
 contract:
   name: enterprise_retail_data_platform
   version: "0.5.0"
-  status: draft
+  status: approved
   description: >-
     Canonical Phase 1 retail data contract covering synthetic ERP, POS, and
     clickstream/online events plus externally sourced FX and historical weather.
@@ -172,6 +172,29 @@ sources:
       - clickstream_event
       - online_order_lifecycle_event
     status: contract_defined_stream_implementation_pending
+
+raw_landing_paths:
+  container: raw
+  paths:
+    erp_master:
+      path: raw/erp/master/
+      files:
+        - customers.csv
+        - products.csv
+        - stores.csv
+    erp_inventory:
+      path: raw/erp/inventory/
+      files:
+        - baseline_cdc_events.csv
+        - messy_cdc_events.csv
+    pos_daily:
+      path: "raw/pos/daily/branch_id=<id>/business_date=<date>/"
+      contents: "Partitioned daily POS transaction files for the specified branch and business date."
+    metadata:
+      path: raw/meta/
+      files:
+        - problems_manifest.csv
+        - generation_summary.json
 
 source_entities:
   products:

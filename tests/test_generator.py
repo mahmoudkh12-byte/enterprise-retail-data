@@ -38,7 +38,7 @@ class GeneratorContractTests(unittest.TestCase):
     def test_contract_and_city_reference(self):
         contract = validate_contract(self.contract)
         self.assertEqual(contract["contract"]["version"], "0.5.0")
-        self.assertEqual(contract["contract"]["status"], "draft")
+        self.assertEqual(contract["contract"]["status"], "approved")
         self.assertEqual(len(contract['reference_entities']['city_coordinates']['rows']), 10)
 
     def test_generation_is_deterministic_and_reconciles(self):
