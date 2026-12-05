@@ -6,6 +6,17 @@ from pathlib import Path
 
 import pandas as pd
 
+def normalize_mobile(phone):
+    digits = "".join(character for character in phone if character.isdigit())
+    if digits.startswith("0020"):
+        return digits[4:]
+    if digits.startswith("20"):
+        return digits[2:]
+    if digits.startswith("0"):
+        return digits[1:]
+    return digits
+
+
 from src.generator.generate_phase1 import (
     build_cdc_test_scenarios,
     build_messy_delivery,
@@ -92,13 +103,10 @@ class GeneratorContractTests(unittest.TestCase):
                     candidate["phone_plus20"],
                     candidate["phone_0020"],
                 ]
-                normalized = {
-                    "".join(character for character in phone if character.isdigit()).removeprefix("20").removeprefix("0")
-                    for phone in variants
-                }
+                normalized = {normalize_mobile(phone) for phone in variants}
                 self.assertEqual(len(normalized), 1)
-                original_digits = "".join(character for character in original["phone"] if character.isdigit()).removeprefix("20").removeprefix("0")
-                duplicate_digits = "".join(character for character in duplicate["phone"] if character.isdigit()).removeprefix("20").removeprefix("0")
+                original_digits = normalize_mobile(original["phone"])
+                duplicate_digits = normalize_mobile(duplicate["phone"])
                 self.assertEqual(original_digits, duplicate_digits)
                 self.assertNotEqual(original["phone"], duplicate["phone"])
 
