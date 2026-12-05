@@ -26,7 +26,20 @@ All CSV files are written as UTF-8 without a BOM. The same contract and seed pro
 - `master/products.csv`, `master/stores.csv`, and `master/customers.csv`
   - The customer file contains the 10,000 base customers plus 10 deterministic duplicate-customer rows.
   - Duplicate rows retain the source customer's identity attributes and use an equivalent mobile number in a different format: national `01x`, international `+20`, or `0020`.
-- `master/customer_duplicate_candidates.csv`: maps each original customer to its duplicate and records all three phone representations derived from that customer's own generated phone.
+- `master/customer_duplicate_candidates.csv`: deterministic customer identity-resolution test cases. It includes both true duplicates and shared-phone cases, with the phone variants derived from each customer's own generated mobile number.
+
+### Customer identity matching rule
+
+Ignore email completely. Match customers using exactly two fields:
+1. **Normalized phone:** treat Egyptian national `01x...`, international `+20...`, and `0020...` formats as the same phone after removing formatting and normalizing the country prefix.
+2. **Normalized full name:** combine first and last name, trim/collapse whitespace, and compare case-insensitively.
+
+Resolution:
+- Same normalized phone **and** same normalized full name = `true_duplicate_to_merge`. These records represent one customer and should be merged.
+- Same normalized phone but a different normalized full name = `shared_phone_not_duplicate`. Keep both customer records; do not merge them (for example, family members sharing a phone).
+- Email is not read, compared, or used as a tie-breaker.
+
+The generated `master/customers.csv` includes five deterministic examples of each case. `problems_manifest.csv` tags every injected candidate row with its classification and expected action.
 - `master/missing_categories.csv`: isolated missing-category quality fixture; canonical `products.csv` remains unchanged.
 - `inventory/baseline_cdc_events.csv`, `inventory/messy_cdc_events.csv`, `inventory/inventory_ground_truth.csv`, `inventory/quarantined_test_events.csv`, and `inventory/inventory_cdc_test_scenarios.csv`.
 - `inventory/physical_count_gaps.csv`: synthetic system-versus-physical count differences.
