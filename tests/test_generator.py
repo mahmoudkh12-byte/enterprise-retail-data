@@ -55,8 +55,9 @@ class GeneratorContractTests(unittest.TestCase):
             with (output / "master" / "stores.csv").open(
                 encoding="utf-8", newline=""
             ) as file:
-                store_headers = set(next(csv.reader(file)))
-                store_rows = list(csv.DictReader(file))
+                store_reader = csv.DictReader(file)
+                store_headers = set(store_reader.fieldnames or [])
+                store_rows = list(store_reader)
             self.assertEqual(customer_headers, customer_columns)
             self.assertEqual(store_headers, store_columns)
             self.assertTrue(store_rows)
