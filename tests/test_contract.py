@@ -58,6 +58,54 @@ def test_canonical_source_entities_define_columns_and_primary_keys():
         assert len(column_names) == len(set(column_names))
 
 
+def test_fx_and_weather_phase_one_policies_are_explicit():
+    contract = load_contract()
+    fx = contract["source_policies"]["fx_rates"]
+    weather = contract["source_policies"]["weather_observations"]
+    assert fx["phase_1_usage"] == "reference_table_only"
+    assert fx["sales_usage"] == "none"
+    assert "not a blocker for contract approval" in fx["pending"]
+    assert weather["temperature_unit"] == "celsius"
+    assert weather["rainfall_unit"] == "mm"
+    assert weather["observation_date_timezone"] == "Africa/Cairo"
+    assert weather["retrieved_at_timezone"] == "UTC"
+
+
+def test_pos_file_ingestion_metadata_is_contract_defined():
+    entity = load_contract()["source_entities"]["pos_ingestion_metadata"]
+    assert entity["grain"] == "one_row_per_delivered_file"
+    assert entity["primary_key"] == ["ingestion_batch_id"]
+    names = {column["name"] for column in entity["columns"]}
+    assert {"source_file_name", "checksum", "ingestion_batch_id", "ingested_at_utc"} <= names
+
+
+def test_purchase_requires_non_empty_product_id():
+    validator = jsonschema.Draft202012Validator(load_clickstream_schema())
+    event = {
+        "event_id": "EVT-PURCHASE-001",
+        "event_type": "purchase",
+        "event_timestamp": "2026-09-10T08:04:00Z",
+        "session_id": "SES-001",
+        "customer_id": "CUST-001",
+        "product_id": "PROD-001",
+        "order_id": "ORD-001",
+        "sales_channel": "Website",
+        "payment_method": "card",
+        "order_item_id": "ITEM-001",
+        "quantity": 1,
+        "unit_price": 100,
+        "discount_amount": 0,
+        "line_total": 100,
+        "status": None,
+        "event_sequence": None,
+    }
+    missing_product_id = {**event, "product_id": None}
+    empty_product_id = {**event, "product_id": ""}
+    assert validator.is_valid(event)
+    assert not validator.is_valid(missing_product_id)
+    assert not validator.is_valid(empty_product_id)
+
+
 def test_order_status_changed_requires_non_empty_order_id():
     validator = jsonschema.Draft202012Validator(load_clickstream_schema())
     base_event = {

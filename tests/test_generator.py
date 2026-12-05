@@ -1,3 +1,4 @@
+import csv
 import random
 import tempfile
 import unittest
@@ -33,6 +34,34 @@ class GeneratorContractTests(unittest.TestCase):
             self.assertTrue(summary["messy_matches_ground_truth"])
             self.assertGreaterEqual(summary["water_named_products"], 1)
             self.assertTrue(all(count == 2 for count in summary["stores_per_city"].values()))
+
+    def test_generated_master_data_matches_customer_and_store_contract(self):
+        contract = validate_contract(self.contract)
+        customer_columns = {
+            column["name"]
+            for column in contract["source_entities"]["customers"]["columns"]
+        }
+        store_columns = {
+            column["name"]
+            for column in contract["source_entities"]["stores"]["columns"]
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp)
+            generate(self.contract, output, 20261130)
+            with (output / "master" / "customers.csv").open(
+                encoding="utf-8-sig", newline=""
+            ) as file:
+                customer_headers = set(next(csv.reader(file)))
+            with (output / "master" / "stores.csv").open(
+                encoding="utf-8-sig", newline=""
+            ) as file:
+                store_reader = csv.DictReader(file)
+                store_headers = set(store_reader.fieldnames or [])
+                store_rows = list(store_reader)
+            self.assertEqual(customer_headers, customer_columns)
+            self.assertEqual(store_headers, store_columns)
+            self.assertTrue(store_rows)
+            self.assertEqual({row["store_type"] for row in store_rows}, {"Physical"})
 
     def test_same_seed_produces_identical_outputs(self):
         with tempfile.TemporaryDirectory() as temp:
