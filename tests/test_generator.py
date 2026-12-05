@@ -27,6 +27,10 @@ def normalize_mobile(phone):
     return digits
 
 
+def normalize_name(first_name, last_name):
+    return " ".join(f"{first_name} {last_name}".casefold().split())
+
+
 class GeneratorContractTests(unittest.TestCase):
     def setUp(self):
         self.contract = Path("contracts/data_contract.yaml")
@@ -96,27 +100,72 @@ class GeneratorContractTests(unittest.TestCase):
             self.assertEqual(len(candidates), 10)
             self.assertEqual(len(customers_by_id), len(customer_rows))
             self.assertEqual(len(customer_rows), 10010)
+            self.assertNotIn("email", candidates[0])
+            self.assertEqual(
+                {row["match_type"] for row in candidates},
+                {"true_duplicate_to_merge", "shared_phone_not_duplicate"},
+            )
+            self.assertEqual(sum(row["match_type"] == "true_duplicate_to_merge" for row in candidates), 5)
+            self.assertEqual(sum(row["match_type"] == "shared_phone_not_duplicate" for row in candidates), 5)
+
             for candidate in candidates:
                 original = customers_by_id[candidate["customer_id"]]
-                duplicate = customers_by_id[candidate["duplicate_customer_id"]]
-                variants = [
-                    candidate["phone_national"],
-                    candidate["phone_plus20"],
-                    candidate["phone_0020"],
-                ]
-                normalized = {normalize_mobile(phone) for phone in variants}
-                self.assertEqual(len(normalized), 1)
-                original_digits = normalize_mobile(original["phone"])
-                duplicate_digits = normalize_mobile(duplicate["phone"])
-                self.assertEqual(original_digits, duplicate_digits)
-                self.assertNotEqual(original["phone"], duplicate["phone"])
+                possible_match = customers_by_id[candidate["candidate_customer_id"]]
+                self.assertEqual(
+                    normalize_mobile(candidate["phone_national"]),
+                    normalize_mobile(candidate["phone_plus20"]),
+                )
+                self.assertEqual(
+                    normalize_mobile(candidate["phone_plus20"]),
+                    normalize_mobile(candidate["phone_0020"]),
+                )
+                self.assertEqual(
+                    normalize_mobile(original["phone"]),
+                    normalize_mobile(possible_match["phone"]),
+                )
+                self.assertEqual(
+                    normalize_mobile(candidate["normalized_phone"]),
+                    normalize_mobile(original["phone"]),
+                )
+
+                original_name = normalize_name(original["first_name"], original["last_name"])
+                possible_name = normalize_name(
+                    possible_match["first_name"], possible_match["last_name"]
+                )
+                if candidate["match_type"] == "true_duplicate_to_merge":
+                    self.assertEqual(original_name, possible_name)
+                    self.assertEqual(candidate["expected_action"], "merge_duplicate_customer")
+                else:
+                    self.assertNotEqual(original_name, possible_name)
+                    self.assertEqual(
+                        candidate["expected_action"],
+                        "keep_both_and_tag_shared_phone_not_duplicate",
+                    )
 
             manifest = list(csv.DictReader(
                 (output / "problems_manifest.csv").open(encoding="utf-8", newline="")
             ))
-            duplicate_manifest = [row for row in manifest if row["problem_id"] == "duplicate_customer_phone_formats"]
-            self.assertEqual(len(duplicate_manifest), len(candidates))
-            self.assertTrue(all(row["artifact_path"] == "master/customers.csv" for row in duplicate_manifest))
+            customer_match_manifest = [
+                row for row in manifest
+                if row["problem_id"] in {
+                    "true_duplicate_to_merge",
+                    "shared_phone_not_duplicate",
+                }
+            ]
+            self.assertEqual(len(customer_match_manifest), len(candidates))
+            self.assertEqual(
+                {row["problem_id"] for row in customer_match_manifest},
+                {"true_duplicate_to_merge", "shared_phone_not_duplicate"},
+            )
+            self.assertTrue(
+                all(row["artifact_path"] == "master/customers.csv" for row in customer_match_manifest)
+            )
+            manifest_by_id = {row["record_id"]: row for row in customer_match_manifest}
+            for candidate in candidates:
+                self.assertEqual(
+                    manifest_by_id[candidate["candidate_customer_id"]]["problem_id"],
+                    candidate["match_type"],
+                )
 
     def test_same_seed_produces_identical_outputs(self):
         with tempfile.TemporaryDirectory() as temp:
