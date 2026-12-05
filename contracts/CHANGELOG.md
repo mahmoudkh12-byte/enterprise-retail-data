@@ -2,6 +2,7 @@
 
 ## 0.4.0 — 2026-12-04
 
+- Contract status promoted from `draft` to `approved` for Phase 1 (v0.4.0).
 Status: Phase 1 decisions approved.
 
 - Define one dimensional special member, `Unknown / Online`, in the existing `DimStore` for online sales. It is not an ERP store and does not add to or replace the 20 physical stores.
