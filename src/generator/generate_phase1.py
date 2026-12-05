@@ -25,7 +25,7 @@ def iso_utc(value: datetime) -> str:
 
 def write_csv(path: Path, rows: list[dict[str, Any]], fields: list[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", newline="", encoding="utf-8-sig") as handle:
+    with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
@@ -70,8 +70,16 @@ def generate_master_data(rng: random.Random, cities: list[dict], product_count: 
             category, subcategory = "Beverages", "Bottled Water"
         else:
             product_name = f"{category.split()[0]} Product {i:03d}"
-        unit_cost = round(rng.uniform(5, 900), 2)
-        unit_price = round(unit_cost + rng.uniform(1, 250), 2)
+        price_bands = {
+            "Beverages": (4, 180, 0.58, 0.78),
+            "Food": (8, 260, 0.62, 0.80),
+            "Personal Care": (18, 850, 0.55, 0.75),
+            "Household": (12, 650, 0.58, 0.78),
+            "Electronics": (45, 4500, 0.72, 0.88),
+        }
+        retail_low, retail_high, cost_low, cost_high = price_bands[category]
+        unit_price = round(rng.uniform(retail_low, retail_high), 2)
+        unit_cost = round(unit_price * rng.uniform(cost_low, cost_high), 2)
         created = datetime(2025, 1, 1, tzinfo=UTC) + timedelta(days=rng.randint(0, 500))
         updated = created + timedelta(days=rng.randint(0, 100))
         products.append({
@@ -107,12 +115,23 @@ def generate_master_data(rng: random.Random, cities: list[dict], product_count: 
         created_date = date(2025, 1, 1) + timedelta(days=rng.randint(0, 600))
         created = datetime.combine(created_date, time(10, 0), UTC)
         updated = created + timedelta(days=rng.randint(0, 60))
-        dob = date(1970, 1, 1) + timedelta(days=rng.randint(0, 18000))
+        # Weighted adult age profile, bounded to 18–75 at the 2026 generation date.
+        age_bands = [(18, 24, 0.16), (25, 34, 0.28), (35, 44, 0.24),
+                     (45, 54, 0.17), (55, 64, 0.10), (65, 75, 0.05)]
+        draw = rng.random()
+        cumulative = 0.0
+        age = 18
+        for age_low, age_high, share in age_bands:
+            cumulative += share
+            if draw <= cumulative:
+                age = rng.randint(age_low, age_high)
+                break
+        dob = date(2026 - age, 1, 1) + timedelta(days=rng.randint(0, 338))
         customers.append({
             "customer_id": f"CUS{i:06d}", "customer_code": f"C-{i:06d}",
             "first_name": rng.choice(first_names), "last_name": rng.choice(last_names),
             "email": f"customer{i:06d}@example.invalid" if i % 7 else "",
-            "phone": f"+20{1000000000 + i}", "gender": rng.choice(["Female", "Male", "Other"]),
+            "phone": f"+20{1000000000 + i}", "gender": rng.choices(["Female", "Male", "Other"], weights=[49, 49, 2], k=1)[0],
             "date_of_birth": dob.isoformat(), "country": "Egypt",
             "city": rng.choice([row["city"] for row in cities]),
             "address": f"Street {rng.randint(1, 200)}", "registration_date": created_date.isoformat(),
