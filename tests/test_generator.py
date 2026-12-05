@@ -49,7 +49,7 @@ class GeneratorContractTests(unittest.TestCase):
             output = Path(temp)
             generate(self.contract, output, 20261130)
             with (output / "master" / "customers.csv").open(
-                encoding="utf-8", newline=""
+                encoding="utf-8-sig", newline=""
             ) as file:
                 customer_headers = set(next(csv.reader(file)))
             with (output / "master" / "stores.csv").open(
