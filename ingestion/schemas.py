@@ -146,8 +146,6 @@ def build_spark_schema(
     include_corrupt_record: bool = True,
 ):
     """Build a StructType from an approved contract entity or raw landing schema."""
-    from pyspark.sql import types as T
-
     if entity == "raw_pos_daily":
         fields = RAW_POS_DAILY_FIELDS
     elif entity == "problems_manifest":
@@ -157,6 +155,8 @@ def build_spark_schema(
             fields = CONTRACT_SCHEMA_SPECS[entity]
         except KeyError as exc:
             raise KeyError(f"Unknown Phase 1 schema: {entity}") from exc
+
+    from pyspark.sql import types as T
 
     spark_fields = [
         T.StructField(name, _spark_data_type(type_name), nullable)
