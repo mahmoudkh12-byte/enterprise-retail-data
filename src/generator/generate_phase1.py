@@ -71,7 +71,7 @@ def generate_master_data(rng: random.Random, cities: list[dict], product_count: 
         else:
             product_name = f"{category.split()[0]} Product {i:03d}"
         price_bands = {
-            "Beverages": (4, 180, 0.58, 0.78),
+            "Beverages": (4, 60, 0.58, 0.78),
             "Food": (8, 260, 0.62, 0.80),
             "Personal Care": (18, 850, 0.55, 0.75),
             "Household": (12, 650, 0.58, 0.78),
@@ -138,6 +138,46 @@ def generate_master_data(rng: random.Random, cities: list[dict], product_count: 
             "is_active": rng.random() > 0.04, "created_at": iso_utc(created), "updated_at": iso_utc(updated),
         })
     return products, stores, customers
+
+
+def inject_customer_phone_duplicates(customers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Add deterministic duplicate customer rows using equivalent Egyptian phone formats."""
+    format_names = ("national", "plus20", "0020")
+    candidates = []
+    for candidate_no, customer_index in enumerate(range(0, min(200, len(customers)), 20), start=1):
+        original = customers[customer_index]
+        digits = "".join(character for character in original["phone"] if character.isdigit())
+        if digits.startswith("20"):
+            digits = digits[2:]
+        if len(digits) != 10 or not digits.startswith("1"):
+            raise ValueError(f"Customer {original['customer_id']} has an invalid synthetic mobile number.")
+
+        phone_values = {
+            "national": f"0{digits}",
+            "plus20": f"+20{digits}",
+            "0020": f"0020{digits}",
+        }
+        original_format = format_names[(candidate_no - 1) % len(format_names)]
+        duplicate_format = format_names[candidate_no % len(format_names)]
+        original["phone"] = phone_values[original_format]
+
+        duplicate = dict(original)
+        duplicate_customer_id = f"DUP{original['customer_id']}"
+        duplicate["customer_id"] = duplicate_customer_id
+        duplicate["customer_code"] = f"DUP-{original['customer_code']}"
+        duplicate["phone"] = phone_values[duplicate_format]
+        customers.append(duplicate)
+
+        candidates.append({
+            "customer_id": original["customer_id"],
+            "duplicate_customer_id": duplicate_customer_id,
+            "phone_national": phone_values["national"],
+            "phone_plus20": phone_values["plus20"],
+            "phone_0020": phone_values["0020"],
+            "original_phone_format": original_format,
+            "duplicate_phone_format": duplicate_format,
+        })
+    return candidates
 
 
 def generate_inventory(rng: random.Random, products: list[dict], stores: list[dict]):
@@ -394,7 +434,8 @@ def generate_inventory_snapshots(
 
 def generate_pos_sources(output_dir: Path, products: list[dict[str, Any]],
                          stores: list[dict[str, Any]], customers: list[dict[str, Any]],
-                         seed: int, rates: dict[str, float]) -> dict[str, int]:
+                         seed: int, rates: dict[str, float],
+                         customer_duplicate_candidates: list[dict[str, Any]]) -> dict[str, int]:
     """Generate deterministic synthetic POS deliveries and a row-level issue manifest."""
     rng = random.Random(seed ^ 0x504F535F)
     manifest: list[dict[str, Any]] = []
@@ -522,12 +563,24 @@ def generate_pos_sources(output_dir: Path, products: list[dict[str, Any]],
     write_csv(output_dir/"master"/"missing_categories.csv", missing_categories, list(missing_categories[0]))
     manifest.append({"problem_id":"missing_product_category","artifact_path":"master/missing_categories.csv",
         "record_id":"five-products","injected_rate":0.01,"details":"Category intentionally blank"})
-    duplicate_customers = [{"customer_id":customers[i]["customer_id"],"duplicate_customer_id":f'DUP{customers[i]["customer_id"]}',
-        "phone_national":"01000000000","phone_plus20":"+201000000000","phone_0020":"00201000000000"}
-        for i in range(0, 200, 20)]
-    write_csv(output_dir/"master"/"customer_duplicate_candidates.csv", duplicate_customers, list(duplicate_customers[0]))
-    manifest.append({"problem_id":"duplicate_customer_phone_formats","artifact_path":"master/customer_duplicate_candidates.csv",
-        "record_id":"10-candidates","injected_rate":0.01,"details":"Same synthetic customer represented with 01x, +20 and 0020 formats"})
+    write_csv(
+        output_dir / "master" / "customer_duplicate_candidates.csv",
+        customer_duplicate_candidates,
+        list(customer_duplicate_candidates[0]),
+    )
+    for candidate in customer_duplicate_candidates:
+        manifest.append({
+            "problem_id": "duplicate_customer_phone_formats",
+            "artifact_path": "master/customers.csv",
+            "record_id": candidate["duplicate_customer_id"],
+            "injected_rate": 1.0,
+            "details": (
+                f"Duplicate of {candidate['customer_id']}; equivalent mobile number "
+                f"uses {candidate['duplicate_phone_format']} format "
+                f"({candidate['phone_national']}, {candidate['phone_plus20']}, "
+                f"{candidate['phone_0020']})."
+            ),
+        })
     manifest.extend([
         {"problem_id":"late_cdc_event","artifact_path":"inventory/messy_cdc_events.csv","record_id":"late_initial_insert",
          "injected_rate":1.0,"details":"Initial CDC insert delivered after later events"},
@@ -571,6 +624,8 @@ def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]
     rng = random.Random(seed)
     cities = contract["reference_entities"]["city_coordinates"]["rows"]
     products, stores, customers = generate_master_data(rng, cities)
+    base_customer_count = len(customers)
+    customer_duplicate_candidates = inject_customer_phone_duplicates(customers)
     baseline, truth = generate_inventory(rng, products, stores)
     messy = build_messy_delivery(baseline, rng)
     quarantine = build_quarantine_inputs(baseline)
@@ -581,7 +636,7 @@ def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]
     generation_config = contract["dataset_profile"]["phase_1"]["synthetic_generation"]
     pos_summary = generate_pos_sources(
         output_dir, products, stores, customers, seed,
-        generation_config["synthetic_problem_rates"],
+        generation_config["synthetic_problem_rates"], customer_duplicate_candidates,
     )
     failure_summary = generate_failure_test_files(
         output_dir, int(generation_config.get("large_file_fixture_mb", 100))
@@ -618,7 +673,9 @@ def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]
     summary = {
         "contract_version": contract["contract"]["version"],
         "seed": seed,
-        "products": len(products), "stores": len(stores), "customers": len(customers),
+        "products": len(products), "stores": len(stores), "customers": base_customer_count,
+        "customer_rows_including_duplicates": len(customers),
+        "customer_duplicate_rows": len(customer_duplicate_candidates),
         "baseline_events": len(baseline), "messy_deliveries": len(messy),
         "ground_truth_keys": len(truth), "quarantine_fixtures": len(quarantine),
         "inventory_snapshot_rows": len(inventory_snapshots),
