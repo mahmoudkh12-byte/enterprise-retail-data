@@ -25,10 +25,10 @@ def test_canonical_contract_yaml_is_a_mapping_with_required_sections():
     assert {"contract", "ownership", "sources", "source_entities"} <= contract.keys()
 
 
-def test_canonical_contract_is_phase_one_v040():
+def test_canonical_contract_is_phase_one_v050():
     contract = load_contract()
     assert contract["contract"]["name"] == "enterprise_retail_data_platform"
-    assert contract["contract"]["version"] == "0.4.0"
+    assert contract["contract"]["version"] == "0.5.0"
     assert contract["dataset_profile"]["phase_1"]["currencies"] == ["EGP", "USD"]
     assert contract["dataset_profile"]["phase_1"]["window_start_date"] == "2026-09-01"
     assert contract["dataset_profile"]["phase_1"]["window_end_exclusive"] == "2026-11-30"
