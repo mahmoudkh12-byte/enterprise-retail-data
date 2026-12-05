@@ -72,3 +72,79 @@ def run_quality_checks(
 
 
 Maximize
+
+def normalize_phone_and_name(
+    df: DataFrame,
+    phone_col: str = "phone_number",
+    name_col: str = "full_name",
+) -> DataFrame:
+    """Normalize phone numbers (digits only) and names (lowercase, trimmed) if present."""
+    result_df = df
+
+    if phone_col in result_df.columns:
+        result_df = result_df.withColumn(
+            "normalized_phone",
+            F.regexp_replace(F.coalesce(F.col(phone_col).cast("string"), F.lit("")), r"\D+", ""),
+        )
+
+    if name_col in result_df.columns:
+        result_df = result_df.withColumn(
+            "normalized_name",
+            F.lower(F.trim(F.regexp_replace(F.coalesce(F.col(name_col).cast("string"), F.lit("")), r"\s+", " "))),
+        )
+
+    return result_df
+
+
+def find_shared_phones(
+    df: DataFrame,
+    phone_col: str = "phone_number",
+    entity_id_col: str = "customer_id",
+) -> DataFrame:
+    """Detect normalized phone numbers shared across multiple distinct entities/records."""
+    if phone_col not in df.columns:
+        return df.sparkSession.createDataFrame([], "normalized_phone string, shared_count long")
+
+    norm_df = normalize_phone_and_name(df, phone_col=phone_col)
+    valid_phones_df = norm_df.filter(F.col("normalized_phone") != "")
+
+    if entity_id_col in valid_phones_df.columns:
+        grouped_df = valid_phones_df.groupBy("normalized_phone").agg(
+            F.countDistinct(F.col(entity_id_col)).alias("shared_count"),
+            F.collect_set(F.col(entity_id_col)).alias("entity_ids"),
+        )
+    else:
+        grouped_df = valid_phones_df.groupBy("normalized_phone").agg(
+            F.count("*").alias("shared_count")
+        )
+
+    return grouped_df.filter(F.col("shared_count") > 1)
+
+
+def find_duplicates_by_cols(df: DataFrame, subset_cols: list[str]) -> DataFrame:
+    """Find duplicate rows/groups based on a given list of columns."""
+    existing_cols = [c for c in subset_cols if c in df.columns]
+    if not existing_cols:
+        return df.sparkSession.createDataFrame([], "count long")
+
+    return (
+        df.groupBy(*existing_cols)
+        .count()
+        .filter(F.col("count") > 1)
+    )
+
+
+def summarize_manifest_issues(
+    manifest_df: DataFrame,
+    issue_col: str = "issue",
+) -> DataFrame:
+    """Summarize row-level problems manifest counts by issue type."""
+    if issue_col not in manifest_df.columns:
+        return manifest_df.groupBy().count()
+
+    return (
+        manifest_df.groupBy(F.col(issue_col))
+        .count()
+        .orderBy(F.desc("count"))
+
+
