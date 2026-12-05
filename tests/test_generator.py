@@ -52,9 +52,11 @@ class GeneratorContractTests(unittest.TestCase):
             output = Path(temp)
             generate(self.contract, output, 20261130)
             with (output / "master" / "customers.csv").open(
-                encoding="utf-8-sig", newline=""
+                encoding="utf-8", newline=""
             ) as file:
-                customer_headers = set(next(csv.reader(file)))
+                customer_reader = csv.DictReader(file)
+                customer_headers = set(customer_reader.fieldnames or [])
+                customer_rows = list(customer_reader)
             with (output / "master" / "stores.csv").open(
                 encoding="utf-8-sig", newline=""
             ) as file:
@@ -65,6 +67,47 @@ class GeneratorContractTests(unittest.TestCase):
             self.assertEqual(store_headers, store_columns)
             self.assertTrue(store_rows)
             self.assertEqual({row["store_type"] for row in store_rows}, {"Physical"})
+
+            # Every generated CSV is UTF-8 without a BOM.
+            for csv_path in output.rglob("*.csv"):
+                self.assertNotEqual(csv_path.read_bytes()[:3], b"\\xef\\xbb\\xbf", csv_path)
+
+            products = list(csv.DictReader((output / "master" / "products.csv").open(encoding="utf-8", newline="")))
+            beverage_prices = [float(row["unit_price"]) for row in products if row["category"] == "Beverages"]
+            self.assertTrue(beverage_prices)
+            self.assertLessEqual(max(beverage_prices), 60.0)
+
+            candidates = list(csv.DictReader(
+                (output / "master" / "customer_duplicate_candidates.csv").open(encoding="utf-8", newline="")
+            ))
+            customers_by_id = {row["customer_id"]: row for row in customer_rows}
+            self.assertEqual(len(candidates), 10)
+            self.assertEqual(len(customers_by_id), len(customer_rows))
+            self.assertEqual(len(customer_rows), 10010)
+            for candidate in candidates:
+                original = customers_by_id[candidate["customer_id"]]
+                duplicate = customers_by_id[candidate["duplicate_customer_id"]]
+                variants = [
+                    candidate["phone_national"],
+                    candidate["phone_plus20"],
+                    candidate["phone_0020"],
+                ]
+                normalized = {
+                    "".join(character for character in phone if character.isdigit()).removeprefix("20").removeprefix("0")
+                    for phone in variants
+                }
+                self.assertEqual(len(normalized), 1)
+                original_digits = "".join(character for character in original["phone"] if character.isdigit()).removeprefix("20").removeprefix("0")
+                duplicate_digits = "".join(character for character in duplicate["phone"] if character.isdigit()).removeprefix("20").removeprefix("0")
+                self.assertEqual(original_digits, duplicate_digits)
+                self.assertNotEqual(original["phone"], duplicate["phone"])
+
+            manifest = list(csv.DictReader(
+                (output / "problems_manifest.csv").open(encoding="utf-8", newline="")
+            ))
+            duplicate_manifest = [row for row in manifest if row["problem_id"] == "duplicate_customer_phone_formats"]
+            self.assertEqual(len(duplicate_manifest), len(candidates))
+            self.assertTrue(all(row["artifact_path"] == "master/customers.csv" for row in duplicate_manifest))
 
     def test_same_seed_produces_identical_outputs(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -79,6 +122,7 @@ class GeneratorContractTests(unittest.TestCase):
                 "inventory/inventory_ground_truth.csv",
                 "inventory/quarantined_test_events.csv",
                 "inventory/inventory_cdc_test_scenarios.csv",
+                "master/customer_duplicate_candidates.csv", "problems_manifest.csv",
                 "generation_summary.json",
                 "derived/fact_inventory_snapshot.csv",
             ]
