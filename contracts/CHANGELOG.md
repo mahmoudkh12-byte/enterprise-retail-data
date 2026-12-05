@@ -11,6 +11,7 @@ Status: Draft, pending owner review and validation.
 - Add isolated schema-change, two-date-file, and 100 MiB large-file failure fixtures.
 - Classify customer names and phone as PII requiring masking in Silver/Gold; define branch/date and snapshot-date partition keys.
 - Add local row-count and SHA-256 reconciliation for comparing pre-upload files with post-download copies.
+- Define customer identity matching on normalized phone and normalized full name only; ignore email, merge same-phone/same-name duplicates, and retain/tag shared-phone customers with different names.
 
 
 ## 0.4.0 — 2026-12-04
