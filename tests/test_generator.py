@@ -53,7 +53,7 @@ class GeneratorContractTests(unittest.TestCase):
             ) as file:
                 customer_headers = set(next(csv.reader(file)))
             with (output / "master" / "stores.csv").open(
-                encoding="utf-8", newline=""
+                encoding="utf-8-sig", newline=""
             ) as file:
                 store_reader = csv.DictReader(file)
                 store_headers = set(store_reader.fieldnames or [])
