@@ -126,7 +126,7 @@ def generate_master_data(rng: random.Random, cities: list[dict], product_count: 
             if draw <= cumulative:
                 age = rng.randint(age_low, age_high)
                 break
-        dob = date(2026 - age, 1, 1) + timedelta(days=rng.randint(0, 338))
+        dob = date(2026 - age, 1, 1) + timedelta(days=rng.randint(0, 243))
         customers.append({
             "customer_id": f"CUS{i:06d}", "customer_code": f"C-{i:06d}",
             "first_name": rng.choice(first_names), "last_name": rng.choice(last_names),
@@ -394,15 +394,9 @@ def generate_inventory_snapshots(
 
 def generate_pos_sources(output_dir: Path, products: list[dict[str, Any]],
                          stores: list[dict[str, Any]], customers: list[dict[str, Any]],
-                         seed: int) -> dict[str, int]:
+                         seed: int, rates: dict[str, float]) -> dict[str, int]:
     """Generate deterministic synthetic POS deliveries and a row-level issue manifest."""
     rng = random.Random(seed ^ 0x504F535F)
-    rates = {
-        "missing_branch_day": 0.01, "late_branch_file": 0.05,
-        "duplicate_file_delivery": 0.01, "negative_price": 0.002,
-        "unknown_item_code": 0.005, "future_date": 0.001,
-        "orphan_return": 0.005, "inventory_gap": 0.02,
-    }
     manifest: list[dict[str, Any]] = []
     daily_fields = ["transaction_id", "transaction_line_id", "store_id", "business_date",
                     "customer_id", "product_id", "quantity", "unit_price", "discount_amount",
@@ -584,8 +578,14 @@ def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]
     inventory_snapshots = generate_inventory_snapshots(
         baseline, products, stores, contract, seed
     )
-    pos_summary = generate_pos_sources(output_dir, products, stores, customers, seed)
-    failure_summary = generate_failure_test_files(output_dir)
+    generation_config = contract["dataset_profile"]["phase_1"]["synthetic_generation"]
+    pos_summary = generate_pos_sources(
+        output_dir, products, stores, customers, seed,
+        generation_config["synthetic_problem_rates"],
+    )
+    failure_summary = generate_failure_test_files(
+        output_dir, int(generation_config.get("large_file_fixture_mb", 100))
+    )
 
     replayed = pandas_replay(baseline)
     if replayed != truth:
