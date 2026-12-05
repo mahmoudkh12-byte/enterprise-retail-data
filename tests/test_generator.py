@@ -6,6 +6,16 @@ from pathlib import Path
 
 import pandas as pd
 
+from src.generator.generate_phase1 import (
+    build_cdc_test_scenarios,
+    build_messy_delivery,
+    count_sequence_gaps,
+    generate,
+    pandas_replay,
+    validate_contract,
+)
+
+
 def normalize_mobile(phone):
     digits = "".join(character for character in phone if character.isdigit())
     if digits.startswith("0020"):
@@ -15,16 +25,6 @@ def normalize_mobile(phone):
     if digits.startswith("0"):
         return digits[1:]
     return digits
-
-
-from src.generator.generate_phase1 import (
-    build_cdc_test_scenarios,
-    build_messy_delivery,
-    count_sequence_gaps,
-    generate,
-    pandas_replay,
-    validate_contract,
-)
 
 
 class GeneratorContractTests(unittest.TestCase):
