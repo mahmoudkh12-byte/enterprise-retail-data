@@ -200,6 +200,8 @@ def inject_customer_phone_duplicates(customers: list[dict[str, Any]]) -> list[di
             expected_action = "keep_both_and_tag_shared_phone_not_duplicate"
         else:
             match_type = "true_duplicate_to_merge"
+            # Deliberately vary email: it must not prevent a phone+name match.
+            candidate["email"] = f"alternate-{candidate_customer_id.lower()}@example.invalid"
             expected_action = "merge_duplicate_customer"
 
         customers.append(candidate)
