@@ -24,8 +24,8 @@ All CSV files are written as UTF-8 without a BOM. The same contract and seed pro
 ### Generated outputs
 
 - `master/products.csv`, `master/stores.csv`, and `master/customers.csv`
-  - The customer file contains the 10,000 base customers plus 10 deterministic duplicate-customer rows.
-  - Duplicate rows retain the source customer's identity attributes and use an equivalent mobile number in a different format: national `01x`, international `+20`, or `0020`.
+  - The customer file contains the 10,000 base customers plus 10 deterministic identity-match test rows: five true duplicates and five shared-phone cases.
+  - Each test row shares the source customer's normalized mobile number in a different format: national `01x`, international `+20`, or `0020`. True duplicates retain the same normalized full name; shared-phone cases have a different full name.
 - `master/customer_duplicate_candidates.csv`: deterministic customer identity-resolution test cases. It includes both true duplicates and shared-phone cases, with the phone variants derived from each customer's own generated mobile number.
 
 ### Customer identity matching rule
