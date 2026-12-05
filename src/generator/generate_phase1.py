@@ -545,6 +545,33 @@ def generate_pos_sources(output_dir: Path, products: list[dict[str, Any]],
     return {"pos_daily_files":daily_file_count,"pos_rows":len(all_rows),"problems_manifest_rows":len(manifest)}
 
 
+
+def generate_failure_test_files(output_dir: Path, large_file_mb: int = 100) -> dict[str, int]:
+    """Write isolated parser/load failure fixtures; never include these in the Raw upload set."""
+    failure_root = output_dir / "failure_tests"
+    schema_rows = [{"transaction_id":"FIX-001","store_id":"STR001","business_date":"2026-09-01",
+                    "product_id":"PRD001","quantity":1,"unexpected_source_column":"v2"},
+                   {"transaction_id":"FIX-002","store_id":"STR001","business_date":"2026-09-01",
+                    "product_id":"PRD002","quantity":2,"unexpected_source_column":"v2"}]
+    write_csv(failure_root / "schema_extra_column.csv", schema_rows, list(schema_rows[0]))
+    two_day_rows = [
+        {"transaction_id":"FIX-DAY-1","store_id":"STR001","business_date":"2026-09-01","product_id":"PRD001","quantity":1},
+        {"transaction_id":"FIX-DAY-2","store_id":"STR001","business_date":"2026-09-02","product_id":"PRD002","quantity":2},
+    ]
+    write_csv(failure_root / "two_days_one_file.csv", two_day_rows, list(two_day_rows[0]))
+    large_path = failure_root / "large_file.csv"
+    large_path.parent.mkdir(parents=True, exist_ok=True)
+    target_bytes = large_file_mb * 1024 * 1024
+    with large_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["row_id", "payload"])
+        row_id = 0
+        while handle.tell() < target_bytes:
+            writer.writerow([row_id, "L" * 900])
+            row_id += 1
+    return {"large_file_bytes": large_path.stat().st_size, "large_file_rows": row_id}
+
+
 def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]:
     contract = validate_contract(contract_path)
     rng = random.Random(seed)
@@ -558,6 +585,7 @@ def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]
         baseline, products, stores, contract, seed
     )
     pos_summary = generate_pos_sources(output_dir, products, stores, customers, seed)
+    failure_summary = generate_failure_test_files(output_dir)
 
     replayed = pandas_replay(baseline)
     if replayed != truth:
@@ -604,6 +632,7 @@ def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]
         "baseline_matches_ground_truth": True,
         "messy_matches_ground_truth": True,
         "ground_truth_method": "direct state transitions; not reconstructed from CDC",
+        **failure_summary,
         **pos_summary,
     }
     (output_dir / "generation_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
