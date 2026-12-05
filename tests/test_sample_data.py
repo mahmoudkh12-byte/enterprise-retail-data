@@ -45,7 +45,7 @@ def test_erp_sample_files_match_canonical_contract():
 
 def test_checked_in_sample_csv_files_have_no_utf8_bom():
     for path in SAMPLE.rglob("*.csv"):
-        assert path.read_bytes()[:3] != b"\\xef\\xbb\\xbf", path
+        assert path.read_bytes()[:3] != b"\xef\xbb\xbf", path
 
 
 def test_pos_files_match_contract_and_include_five_delivery_cases():
@@ -150,7 +150,7 @@ def test_sample_generator_defaults_to_small_profile():
         assert summary["contract_version"] == "0.5.0"
         assert summary["counts"] == {"products": 5, "stores": 10, "customers": 5}
         assert (Path(directory) / "erp" / "products.csv").exists()
-        assert (Path(directory) / "erp" / "products.csv").read_bytes()[:3] != b"\\xef\\xbb\\xbf"
+        assert (Path(directory) / "erp" / "products.csv").read_bytes()[:3] != b"\xef\xbb\xbf"
 
 def test_clickstream_schema_rejects_bad_timestamp_sequence_and_unknown_fields():
     schema = json.loads((ROOT / "contracts" / "schemas" / "clickstream_event.schema.json").read_text(encoding="utf-8"))
