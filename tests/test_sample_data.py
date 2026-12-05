@@ -11,7 +11,7 @@ CONTRACT = yaml.safe_load((ROOT / "contracts" / "data_contract.yaml").read_text(
 
 
 def read_csv(path):
-    with path.open(encoding="utf-8-sig", newline="") as handle:
+    with path.open(encoding="utf-8", newline="") as handle:
         return list(csv.DictReader(handle))
 
 
@@ -41,6 +41,11 @@ def test_erp_sample_files_match_canonical_contract():
     assert len(customers) == 5
     assert {row["currency_code"] for row in products} == {"EGP"}
     assert {row["store_type"] for row in stores} == {"Physical"}
+
+
+def test_checked_in_sample_csv_files_have_no_utf8_bom():
+    for path in SAMPLE.rglob("*.csv"):
+        assert path.read_bytes()[:3] != b"\xef\xbb\xbf", path
 
 
 def test_pos_files_match_contract_and_include_five_delivery_cases():
@@ -142,8 +147,10 @@ def test_sample_generator_defaults_to_small_profile():
     with tempfile.TemporaryDirectory() as directory:
         summary = generate_sample(ROOT / "contracts" / "data_contract.yaml", Path(directory), 20261204)
         assert summary["sample_mode"] is True
+        assert summary["contract_version"] == "0.5.0"
         assert summary["counts"] == {"products": 5, "stores": 10, "customers": 5}
         assert (Path(directory) / "erp" / "products.csv").exists()
+        assert (Path(directory) / "erp" / "products.csv").read_bytes()[:3] != b"\xef\xbb\xbf"
 
 def test_clickstream_schema_rejects_bad_timestamp_sequence_and_unknown_fields():
     schema = json.loads((ROOT / "contracts" / "schemas" / "clickstream_event.schema.json").read_text(encoding="utf-8"))

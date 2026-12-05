@@ -14,8 +14,8 @@ def generate_sample(contract_path: Path, output_dir: Path, seed: int,
                     products_count: int = 5, stores_per_city: int = 1,
                     customers_count: int = 5) -> dict:
     contract = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
-    if contract["contract"]["version"] != "0.4.0":
-        raise ValueError("Sample generation requires contract version 0.4.0")
+    if contract["contract"]["version"] != "0.5.0":
+        raise ValueError("Sample generation requires contract version 0.5.0")
     cities = contract["reference_entities"]["city_coordinates"]["rows"]
     products, stores, customers = generate_master_data(
         random.Random(seed), cities, products_count, customers_count, stores_per_city
@@ -25,7 +25,7 @@ def generate_sample(contract_path: Path, output_dir: Path, seed: int,
     write_csv(erp / "stores.csv", stores, list(stores[0]))
     write_csv(erp / "customers.csv", customers, list(customers[0]))
     summary = {
-        "contract_version": "0.4.0",
+        "contract_version": "0.5.0",
         "sample_mode": True,
         "seed": seed,
         "counts": {"products": len(products), "stores": len(stores), "customers": len(customers)},

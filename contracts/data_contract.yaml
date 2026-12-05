@@ -3,8 +3,8 @@
 
 contract:
   name: enterprise_retail_data_platform
-  version: "0.4.0"
-  status: approved
+  version: "0.5.0"
+  status: draft
   description: >-
     Canonical Phase 1 retail data contract covering synthetic ERP, POS, and
     clickstream/online events plus externally sourced FX and historical weather.
@@ -51,6 +51,29 @@ dataset_profile:
       assumption: "Full 500 × 20 assortment and the fixed 13 Sunday snapshots in this Phase 1 window."
     synthetic_generation:
       runtime: local_python
+      seed: 20261130
+      csv_encoding: UTF-8_without_BOM
+      pos_partition_keys: [branch_id, business_date]
+      inventory_snapshot_partition_keys: [snapshot_date]
+      large_file_fixture_mb: 100
+      sensitive_fields:
+        customers:
+          first_name: { classification: PII, masking: required_in_silver_and_gold }
+          last_name: { classification: PII, masking: required_in_silver_and_gold }
+          phone: { classification: PII, masking: required_in_silver_and_gold }
+      synthetic_problem_rates:
+        missing_branch_day: 0.01
+        late_branch_file: 0.05
+        duplicate_file_delivery: 0.01
+        negative_price: 0.002
+        unknown_item_code: 0.005
+        future_date: 0.001
+        orphan_return: 0.005
+        inventory_gap: 0.02
+      rate_semantics: "Configurable synthetic injection rates for engineering tests; not measured Egyptian retail industry statistics."
+      seasonal_references:
+        ramadan_2026: "2026-02-18; outside the fixed Phase 1 observation window"
+        black_friday_2026: "2026-11-27; in the Phase 1 observation window"
       spark_required: false
       deterministic_seed: required
       store_city_distribution: "Exactly two stores per approved city; all 10 cities must be represented."
@@ -214,10 +237,10 @@ source_entities:
     columns:
       - { name: customer_id, type: STRING, nullable: false, unique: true }
       - { name: customer_code, type: STRING, nullable: false, unique: true }
-      - { name: first_name, type: STRING, nullable: false }
-      - { name: last_name, type: STRING, nullable: false }
+      - { name: first_name, type: STRING, nullable: false, sensitivity: PII, masking: required_in_silver_and_gold }
+      - { name: last_name, type: STRING, nullable: false, sensitivity: PII, masking: required_in_silver_and_gold }
       - { name: email, type: STRING, nullable: true, unique: false }
-      - { name: phone, type: STRING, nullable: false, format: text }
+      - { name: phone, type: STRING, nullable: false, format: text, sensitivity: PII, masking: required_in_silver_and_gold }
       - { name: gender, type: STRING, nullable: true }
       - { name: date_of_birth, type: DATE, nullable: true, constraint: "not in the future" }
       - { name: country, type: STRING, nullable: false }
@@ -231,6 +254,11 @@ source_entities:
       - "customer_id and customer_code are unique and non-null."
       - "Email is not required to be unique; validate format when present."
       - "Phone is stored as text to preserve leading zeroes and country codes."
+      - "Customer identity matching uses exactly two fields: normalized phone and normalized full name (first_name + last_name); email is ignored completely."
+      - "Normalize Egyptian mobile formats 01x, +20, and 0020 to the same phone representation before matching; remove formatting separators."
+      - "Same normalized phone and same normalized full name is a true duplicate and should be merged."
+      - "Same normalized phone but a different normalized full name is a shared phone, not a duplicate; retain both customers and tag shared_phone_not_duplicate."
+      - "Normalize full names by trimming, collapsing internal whitespace, and case-insensitive comparison."
       - "registration_date <= DATE(created_at)."
       - "updated_at >= created_at."
       - "Retain inactive customers."

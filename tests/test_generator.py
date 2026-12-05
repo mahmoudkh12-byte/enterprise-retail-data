@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import pandas as pd
+
 from src.generator.generate_phase1 import (
     build_cdc_test_scenarios,
     build_messy_delivery,
@@ -14,13 +16,29 @@ from src.generator.generate_phase1 import (
 )
 
 
+def normalize_mobile(phone):
+    digits = "".join(character for character in phone if character.isdigit())
+    if digits.startswith("0020"):
+        return digits[4:]
+    if digits.startswith("20"):
+        return digits[2:]
+    if digits.startswith("0"):
+        return digits[1:]
+    return digits
+
+
+def normalize_name(first_name, last_name):
+    return " ".join(f"{first_name} {last_name}".casefold().split())
+
+
 class GeneratorContractTests(unittest.TestCase):
     def setUp(self):
         self.contract = Path("contracts/data_contract.yaml")
 
     def test_contract_and_city_reference(self):
         contract = validate_contract(self.contract)
-        self.assertIn(contract["contract"]["version"], {"0.3.0", "0.4.0"})
+        self.assertEqual(contract["contract"]["version"], "0.5.0")
+        self.assertEqual(contract["contract"]["status"], "draft")
         self.assertEqual(len(contract['reference_entities']['city_coordinates']['rows']), 10)
 
     def test_generation_is_deterministic_and_reconciles(self):
@@ -49,9 +67,11 @@ class GeneratorContractTests(unittest.TestCase):
             output = Path(temp)
             generate(self.contract, output, 20261130)
             with (output / "master" / "customers.csv").open(
-                encoding="utf-8-sig", newline=""
+                encoding="utf-8", newline=""
             ) as file:
-                customer_headers = set(next(csv.reader(file)))
+                customer_reader = csv.DictReader(file)
+                customer_headers = set(customer_reader.fieldnames or [])
+                customer_rows = list(customer_reader)
             with (output / "master" / "stores.csv").open(
                 encoding="utf-8-sig", newline=""
             ) as file:
@@ -62,6 +82,92 @@ class GeneratorContractTests(unittest.TestCase):
             self.assertEqual(store_headers, store_columns)
             self.assertTrue(store_rows)
             self.assertEqual({row["store_type"] for row in store_rows}, {"Physical"})
+
+            # Every generated CSV is UTF-8 without a BOM.
+            for csv_path in output.rglob("*.csv"):
+                with csv_path.open("rb") as csv_file:
+                    self.assertNotEqual(csv_file.read(3), b"\xef\xbb\xbf", csv_path)
+
+            products = list(csv.DictReader((output / "master" / "products.csv").open(encoding="utf-8", newline="")))
+            beverage_prices = [float(row["unit_price"]) for row in products if row["category"] == "Beverages"]
+            self.assertTrue(beverage_prices)
+            self.assertLessEqual(max(beverage_prices), 60.0)
+
+            candidates = list(csv.DictReader(
+                (output / "master" / "customer_duplicate_candidates.csv").open(encoding="utf-8", newline="")
+            ))
+            customers_by_id = {row["customer_id"]: row for row in customer_rows}
+            self.assertEqual(len(candidates), 10)
+            self.assertEqual(len(customers_by_id), len(customer_rows))
+            self.assertEqual(len(customer_rows), 10010)
+            self.assertNotIn("email", candidates[0])
+            self.assertEqual(
+                {row["match_type"] for row in candidates},
+                {"true_duplicate_to_merge", "shared_phone_not_duplicate"},
+            )
+            self.assertEqual(sum(row["match_type"] == "true_duplicate_to_merge" for row in candidates), 5)
+            self.assertEqual(sum(row["match_type"] == "shared_phone_not_duplicate" for row in candidates), 5)
+
+            for candidate in candidates:
+                original = customers_by_id[candidate["customer_id"]]
+                possible_match = customers_by_id[candidate["candidate_customer_id"]]
+                self.assertEqual(
+                    normalize_mobile(candidate["phone_national"]),
+                    normalize_mobile(candidate["phone_plus20"]),
+                )
+                self.assertEqual(
+                    normalize_mobile(candidate["phone_plus20"]),
+                    normalize_mobile(candidate["phone_0020"]),
+                )
+                self.assertEqual(
+                    normalize_mobile(original["phone"]),
+                    normalize_mobile(possible_match["phone"]),
+                )
+                self.assertEqual(
+                    normalize_mobile(candidate["normalized_phone"]),
+                    normalize_mobile(original["phone"]),
+                )
+
+                original_name = normalize_name(original["first_name"], original["last_name"])
+                possible_name = normalize_name(
+                    possible_match["first_name"], possible_match["last_name"]
+                )
+                if candidate["match_type"] == "true_duplicate_to_merge":
+                    self.assertEqual(original_name, possible_name)
+                    self.assertNotEqual(original["email"], possible_match["email"])
+                    self.assertEqual(candidate["expected_action"], "merge_duplicate_customer")
+                else:
+                    self.assertNotEqual(original_name, possible_name)
+                    self.assertEqual(original["email"], possible_match["email"])
+                    self.assertEqual(
+                        candidate["expected_action"],
+                        "keep_both_and_tag_shared_phone_not_duplicate",
+                    )
+
+            manifest = list(csv.DictReader(
+                (output / "problems_manifest.csv").open(encoding="utf-8", newline="")
+            ))
+            customer_match_manifest = [
+                row for row in manifest
+                if row["problem_id"] in {
+                    "true_duplicate_to_merge",
+                    "shared_phone_not_duplicate",
+                }
+            ]
+            self.assertEqual(len(customer_match_manifest), len(candidates))
+            self.assertEqual(
+                {row["problem_id"] for row in customer_match_manifest},
+                {"true_duplicate_to_merge", "shared_phone_not_duplicate"},
+            )
+            self.assertTrue(
+                all(row["artifact_path"] == "master/customers.csv" for row in customer_match_manifest)
+            )
+            manifest_by_id = {row["record_id"]: row for row in customer_match_manifest}
+            for candidate in candidates:
+                self.assertEqual(
+                    manifest_by_id[candidate["candidate_customer_id"]]["problem_id"],
+                    candidate["match_type"],
+                )
 
     def test_same_seed_produces_identical_outputs(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -76,10 +182,58 @@ class GeneratorContractTests(unittest.TestCase):
                 "inventory/inventory_ground_truth.csv",
                 "inventory/quarantined_test_events.csv",
                 "inventory/inventory_cdc_test_scenarios.csv",
+                "master/customer_duplicate_candidates.csv", "problems_manifest.csv",
                 "generation_summary.json",
+                "derived/fact_inventory_snapshot.csv",
             ]
             for relative in relative_files:
                 self.assertEqual((first / relative).read_bytes(), (second / relative).read_bytes())
+
+    def test_inventory_snapshot_enrichment_matches_contract_rules(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp)
+            summary = generate(self.contract, output, 20261130)
+            snapshots = pd.read_csv(
+                output / "derived" / "fact_inventory_snapshot.csv"
+            )
+            products = pd.read_csv(
+                output / "master" / "products.csv"
+            )
+
+            self.assertEqual(snapshots["snapshot_date"].nunique(), 13)
+            self.assertLessEqual(len(snapshots), 130000)
+            self.assertTrue((snapshots["quantity_reserved"] >= 0).all())
+            self.assertTrue(
+                (snapshots["quantity_reserved"] <= snapshots["quantity_on_hand"]).all()
+            )
+            self.assertTrue((snapshots["reorder_level"] >= 0).all())
+            self.assertTrue(
+                (snapshots.groupby("product_id")["reorder_level"].nunique() == 1).all()
+            )
+            expected_cost = products.set_index("product_id")["unit_cost"]
+            actual_cost = snapshots["product_id"].map(expected_cost)
+            self.assertTrue((actual_cost == snapshots["unit_cost"]).all())
+            self.assertEqual(summary["inventory_snapshot_rows"], len(snapshots))
+            self.assertEqual(summary["inventory_snapshot_expected_rows_assumption"], 130000)
+
+    def test_pandas_replay_rejects_conflicts_and_timestamp_regressions(self):
+        conflicting = [
+            {"product_id": "P1", "store_id": "S1", "op": "U", "seq": 2,
+             "ts": "2026-09-02T00:00:00Z", "quantity_on_hand": "7.000"},
+            {"product_id": "P1", "store_id": "S1", "op": "U", "seq": 2,
+             "ts": "2026-09-02T00:00:00Z", "quantity_on_hand": "8.000"},
+        ]
+        with self.assertRaises(ValueError):
+            pandas_replay(conflicting)
+
+        regressing = [
+            {"product_id": "P1", "store_id": "S1", "op": "I", "seq": 1,
+             "ts": "2026-09-02T00:00:00Z", "quantity_on_hand": "10.000"},
+            {"product_id": "P1", "store_id": "S1", "op": "U", "seq": 2,
+             "ts": "2026-09-01T00:00:00Z", "quantity_on_hand": "7.000"},
+        ]
+        with self.assertRaises(ValueError):
+            pandas_replay(regressing)
 
     def test_sequence_gap_metric(self):
         events = [
@@ -126,14 +280,16 @@ class GeneratorContractTests(unittest.TestCase):
 
     def test_pandas_replay_ignores_same_payload_duplicate(self):
         events = [
-            {"product_id": "P1", "store_id": "S1", "op": "I", "seq": 1, "quantity_on_hand": "10.000"},
-            {"product_id": "P1", "store_id": "S1", "op": "U", "seq": 2, "quantity_on_hand": "7.000"},
-            {"product_id": "P1", "store_id": "S1", "op": "U", "seq": 2, "quantity_on_hand": "7.000"},
+            {"product_id": "P1", "store_id": "S1", "op": "I", "seq": 1,
+             "ts": "2026-09-01T00:00:00Z", "quantity_on_hand": "10.000"},
+            {"product_id": "P1", "store_id": "S1", "op": "U", "seq": 2,
+             "ts": "2026-09-02T00:00:00Z", "quantity_on_hand": "7.000"},
+            {"product_id": "P1", "store_id": "S1", "op": "U", "seq": 2,
+             "ts": "2026-09-02T00:00:00Z", "quantity_on_hand": "7.000"},
         ]
         result = pandas_replay(events)
         self.assertEqual(result[0]["quantity_on_hand"], "7.000")
         self.assertEqual(result[0]["last_seq"], 2)
-
 
 if __name__ == "__main__":
     unittest.main()

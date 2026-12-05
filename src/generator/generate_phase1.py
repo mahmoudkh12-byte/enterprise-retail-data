@@ -25,7 +25,7 @@ def iso_utc(value: datetime) -> str:
 
 def write_csv(path: Path, rows: list[dict[str, Any]], fields: list[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", newline="", encoding="utf-8-sig") as handle:
+    with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
@@ -34,10 +34,16 @@ def write_csv(path: Path, rows: list[dict[str, Any]], fields: list[str]) -> None
 def validate_contract(contract_path: Path) -> dict[str, Any]:
     with contract_path.open(encoding="utf-8") as handle:
         contract = yaml.safe_load(handle)
-    assert contract["contract"]["version"] in {"0.3.0", "0.4.0"}
-    assert contract["dataset_profile"]["phase_1"]["products"] == 500
-    assert contract["dataset_profile"]["phase_1"]["stores"] == 20
-    assert contract["dataset_profile"]["phase_1"]["customers"] == 10000
+    assert contract["contract"]["version"] == "0.5.0"
+    assert contract["contract"]["status"] == "draft"
+    profile = contract["dataset_profile"]["phase_1"]
+    assert profile["products"] == 500
+    assert profile["stores"] == 20
+    assert profile["customers"] == 10000
+    assert profile["window_start_date"] == WINDOW_START.date().isoformat()
+    assert profile["window_end_exclusive"] == WINDOW_END.date().isoformat()
+    assert profile["initial_inventory_load_timestamp_utc"] == iso_utc(INITIAL_TS)
+    assert profile["expected_snapshot_count"] == 13
     cities = contract["reference_entities"]["city_coordinates"]["rows"]
     assert len(cities) == 10
     assert len({row["city"] for row in cities}) == 10
@@ -64,8 +70,16 @@ def generate_master_data(rng: random.Random, cities: list[dict], product_count: 
             category, subcategory = "Beverages", "Bottled Water"
         else:
             product_name = f"{category.split()[0]} Product {i:03d}"
-        unit_cost = round(rng.uniform(5, 900), 2)
-        unit_price = round(unit_cost + rng.uniform(1, 250), 2)
+        price_bands = {
+            "Beverages": (4, 60, 0.58, 0.78),
+            "Food": (8, 260, 0.62, 0.80),
+            "Personal Care": (18, 850, 0.55, 0.75),
+            "Household": (12, 650, 0.58, 0.78),
+            "Electronics": (45, 4500, 0.72, 0.88),
+        }
+        retail_low, retail_high, cost_low, cost_high = price_bands[category]
+        unit_price = round(rng.uniform(retail_low, retail_high), 2)
+        unit_cost = round(unit_price * rng.uniform(cost_low, cost_high), 2)
         created = datetime(2025, 1, 1, tzinfo=UTC) + timedelta(days=rng.randint(0, 500))
         updated = created + timedelta(days=rng.randint(0, 100))
         products.append({
@@ -101,18 +115,113 @@ def generate_master_data(rng: random.Random, cities: list[dict], product_count: 
         created_date = date(2025, 1, 1) + timedelta(days=rng.randint(0, 600))
         created = datetime.combine(created_date, time(10, 0), UTC)
         updated = created + timedelta(days=rng.randint(0, 60))
-        dob = date(1970, 1, 1) + timedelta(days=rng.randint(0, 18000))
+        # Weighted adult age profile, bounded to 18–75 at the 2026 generation date.
+        age_bands = [(18, 24, 0.16), (25, 34, 0.28), (35, 44, 0.24),
+                     (45, 54, 0.17), (55, 64, 0.10), (65, 75, 0.05)]
+        draw = rng.random()
+        cumulative = 0.0
+        age = 18
+        for age_low, age_high, share in age_bands:
+            cumulative += share
+            if draw <= cumulative:
+                age = rng.randint(age_low, age_high)
+                break
+        dob = date(2026 - age, 1, 1) + timedelta(days=rng.randint(0, 243))
         customers.append({
             "customer_id": f"CUS{i:06d}", "customer_code": f"C-{i:06d}",
             "first_name": rng.choice(first_names), "last_name": rng.choice(last_names),
             "email": f"customer{i:06d}@example.invalid" if i % 7 else "",
-            "phone": f"+20{1000000000 + i}", "gender": rng.choice(["Female", "Male", "Other"]),
+            "phone": f"+20{1000000000 + i}", "gender": rng.choices(["Female", "Male", "Other"], weights=[49, 49, 2], k=1)[0],
             "date_of_birth": dob.isoformat(), "country": "Egypt",
             "city": rng.choice([row["city"] for row in cities]),
             "address": f"Street {rng.randint(1, 200)}", "registration_date": created_date.isoformat(),
             "is_active": rng.random() > 0.04, "created_at": iso_utc(created), "updated_at": iso_utc(updated),
         })
     return products, stores, customers
+
+
+def normalize_customer_phone(phone: str) -> str:
+    """Normalize Egyptian 01x, +20, and 0020 mobile formats to the same digits."""
+    digits = "".join(character for character in phone if character.isdigit())
+    if digits.startswith("0020"):
+        return digits[4:]
+    if digits.startswith("20"):
+        return digits[2:]
+    if digits.startswith("0"):
+        return digits[1:]
+    return digits
+
+
+def normalize_customer_name(first_name: str, last_name: str) -> str:
+    """Normalize the full name using case-folding and collapsed whitespace."""
+    return " ".join(f"{first_name} {last_name}".casefold().split())
+
+
+def inject_customer_phone_duplicates(customers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Add deterministic true-duplicate and shared-phone customer test cases.
+
+    Email is intentionally not read or used. Identity matching uses normalized
+    phone plus normalized full name only.
+    """
+    format_names = ("national", "plus20", "0020")
+    first_names = ["Mona", "Omar", "Salma", "Youssef", "Nour", "Ali", "Farah", "Adam"]
+    candidates = []
+    for candidate_no, customer_index in enumerate(range(0, min(200, len(customers)), 20), start=1):
+        original = customers[customer_index]
+        digits = "".join(character for character in original["phone"] if character.isdigit())
+        if digits.startswith("20"):
+            digits = digits[2:]
+        if len(digits) != 10 or not digits.startswith("1"):
+            raise ValueError(f"Customer {original['customer_id']} has an invalid synthetic mobile number.")
+
+        phone_values = {
+            "national": f"0{digits}",
+            "plus20": f"+20{digits}",
+            "0020": f"0020{digits}",
+        }
+        original_format = format_names[(candidate_no - 1) % len(format_names)]
+        candidate_format = format_names[candidate_no % len(format_names)]
+        original["phone"] = phone_values[original_format]
+
+        candidate = dict(original)
+        candidate_customer_id = f"DUP{original['customer_id']}"
+        candidate["customer_id"] = candidate_customer_id
+        candidate["customer_code"] = f"DUP-{original['customer_code']}"
+        candidate["phone"] = phone_values[candidate_format]
+
+        if candidate_no % 2 == 0:
+            match_type = "shared_phone_not_duplicate"
+            candidate_first_name = next(
+                name for name in first_names
+                if normalize_customer_name(name, candidate["last_name"])
+                != normalize_customer_name(original["first_name"], original["last_name"])
+            )
+            candidate["first_name"] = candidate_first_name
+            expected_action = "keep_both_and_tag_shared_phone_not_duplicate"
+        else:
+            match_type = "true_duplicate_to_merge"
+            # Deliberately vary email: it must not prevent a phone+name match.
+            candidate["email"] = f"alternate-{candidate_customer_id.lower()}@example.invalid"
+            expected_action = "merge_duplicate_customer"
+
+        customers.append(candidate)
+        candidates.append({
+            "match_type": match_type,
+            "expected_action": expected_action,
+            "customer_id": original["customer_id"],
+            "candidate_customer_id": candidate_customer_id,
+            "normalized_phone": normalize_customer_phone(original["phone"]),
+            "original_name": f"{original['first_name']} {original['last_name']}",
+            "candidate_name": f"{candidate['first_name']} {candidate['last_name']}",
+            "original_phone": original["phone"],
+            "candidate_phone": candidate["phone"],
+            "phone_national": phone_values["national"],
+            "phone_plus20": phone_values["plus20"],
+            "phone_0020": phone_values["0020"],
+            "original_phone_format": original_format,
+            "candidate_phone_format": candidate_format,
+        })
+    return candidates
 
 
 def generate_inventory(rng: random.Random, products: list[dict], stores: list[dict]):
@@ -245,9 +354,27 @@ def build_cdc_test_scenarios() -> list[dict[str, Any]]:
 
 def pandas_replay(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     frame = pd.DataFrame(events)
+    key_cols = ["product_id", "store_id", "seq"]
+    payload_cols = ["op", "ts", "quantity_on_hand"]
+
+    # Identical deliveries are idempotent; conflicting payloads are invalid.
+    payload_counts = frame.groupby(key_cols, dropna=False)[payload_cols].apply(
+        lambda group: len(group.drop_duplicates())
+    )
+    if (payload_counts > 1).any():
+        raise ValueError("Conflicting payloads found for the same product-store sequence.")
+
     frame["seq"] = frame["seq"].astype("int64")
+    frame = frame.drop_duplicates(key_cols, keep="first")
+    frame["ts_parsed"] = pd.to_datetime(frame["ts"], utc=True, errors="coerce")
+    if frame["ts_parsed"].isna().any():
+        raise ValueError("Invalid CDC event timestamp found.")
+
     frame = frame.sort_values(["product_id", "store_id", "seq"], kind="stable")
-    frame = frame.drop_duplicates(["product_id", "store_id", "seq"], keep="first")
+    previous_ts = frame.groupby(["product_id", "store_id"])["ts_parsed"].shift()
+    if (frame["ts_parsed"] < previous_ts).any():
+        raise ValueError("Timestamp regression found as sequence increases.")
+
     latest = frame.groupby(["product_id", "store_id"], as_index=False, sort=True).tail(1)
     result = []
     for row in latest.to_dict("records"):
@@ -267,15 +394,296 @@ def count_sequence_gaps(events: list[dict[str, Any]]) -> int:
     return sum(max(values) - len(values) for values in by_key.values() if values)
 
 
+
+
+def generate_inventory_snapshots(
+    events: list[dict[str, Any]],
+    products: list[dict[str, Any]],
+    stores: list[dict[str, Any]],
+    contract: dict[str, Any],
+    seed: int,
+) -> list[dict[str, Any]]:
+    """Build the local Gold snapshot artifact; this file is not an ERP Raw input."""
+    profile = contract["dataset_profile"]["phase_1"]
+    first_date = date.fromisoformat(profile["first_snapshot_date"])
+    last_date = date.fromisoformat(profile["last_snapshot_date"])
+    expected_count = int(profile["expected_snapshot_count"])
+    cutoff_time = time.fromisoformat(profile["inventory_snapshot_cutoff_utc"])
+
+    snapshot_dates = []
+    current_date = first_date
+    while current_date <= last_date:
+        snapshot_dates.append(current_date)
+        current_date += timedelta(days=7)
+    if len(snapshot_dates) != expected_count:
+        raise AssertionError(
+            f"Contract expects {expected_count} weekly snapshots; derived {len(snapshot_dates)}."
+        )
+
+    # Separate RNG keeps existing master/CDC output stable for the same seed.
+    snapshot_rng = random.Random(seed ^ 0x5EED2026)
+    reorder_by_product = {
+        product["product_id"]: round(snapshot_rng.uniform(0, 100), 3)
+        for product in products
+    }
+    product_cost = {product["product_id"]: product["unit_cost"] for product in products}
+    known_products = set(product_cost)
+    known_stores = {store["store_id"] for store in stores}
+
+    by_key: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for event in events:
+        key = (event["product_id"], event["store_id"])
+        if key[0] not in known_products or key[1] not in known_stores:
+            raise AssertionError(f"CDC event references unknown product-store key: {key}")
+        by_key[key].append(event)
+
+    for key_events in by_key.values():
+        key_events.sort(key=lambda event: int(event["seq"]))
+        for event in key_events:
+            event["_parsed_ts"] = datetime.fromisoformat(
+                event["ts"].replace("Z", "+00:00")
+            ).astimezone(UTC)
+
+    snapshots = []
+    for snapshot_date in snapshot_dates:
+        cutoff = datetime.combine(snapshot_date, cutoff_time, tzinfo=UTC)
+        for (product_id, store_id), key_events in sorted(by_key.items()):
+            eligible = [event for event in key_events if event["_parsed_ts"] <= cutoff]
+            if not eligible:
+                continue
+            latest = eligible[-1]
+            if latest["op"] == "D":
+                continue
+
+            quantity_on_hand = float(latest["quantity_on_hand"])
+            quantity_reserved = round(
+                snapshot_rng.uniform(0, quantity_on_hand), 3
+            )
+            if quantity_reserved > quantity_on_hand:
+                raise AssertionError("Generated quantity_reserved exceeds quantity_on_hand.")
+
+            snapshots.append({
+                "snapshot_date": snapshot_date.isoformat(),
+                "product_id": product_id,
+                "store_id": store_id,
+                "quantity_on_hand": f"{quantity_on_hand:.3f}",
+                "quantity_reserved": f"{quantity_reserved:.3f}",
+                "reorder_level": f"{reorder_by_product[product_id]:.3f}",
+                "unit_cost": product_cost[product_id],
+            })
+
+    return snapshots
+
+
+
+def generate_pos_sources(output_dir: Path, products: list[dict[str, Any]],
+                         stores: list[dict[str, Any]], customers: list[dict[str, Any]],
+                         seed: int, rates: dict[str, float],
+                         customer_duplicate_candidates: list[dict[str, Any]]) -> dict[str, int]:
+    """Generate deterministic synthetic POS deliveries and a row-level issue manifest."""
+    rng = random.Random(seed ^ 0x504F535F)
+    manifest: list[dict[str, Any]] = []
+    daily_fields = ["transaction_id", "transaction_line_id", "store_id", "business_date",
+                    "customer_id", "product_id", "quantity", "unit_price", "discount_amount",
+                    "line_total", "payment_method", "transaction_status", "cashier_id",
+                    "invoice_id", "currency_code"]
+    tx_id = 0
+    daily_file_count = 0
+    all_rows: list[dict[str, Any]] = []
+    daily_root = output_dir / "pos" / "daily"
+    for store in stores:
+        for day_offset in range(90):
+            business_day = date(2026, 9, 1) + timedelta(days=day_offset)
+            if rng.random() < rates["missing_branch_day"]:
+                manifest.append({"problem_id":"missing_branch_day","artifact_path":"",
+                    "record_id":f'{store["store_id"]}:{business_day.isoformat()}',
+                    "injected_rate":rates["missing_branch_day"],"details":"Branch-day file intentionally absent"})
+                continue
+            rows = []
+            volume_factor = 2.8 if business_day == date(2026, 11, 27) else 1.0
+            for n in range(max(5, int(rng.randint(5, 12) * volume_factor))):
+                product = rng.choice(products)
+                quantity = round(rng.uniform(1, 4), 3)
+                price = float(product["unit_price"])
+                cashier_id = f"CSH{(n % 12) + 1:03d}"
+                status = "cancelled" if rng.random() < 0.025 else "completed"
+                if cashier_id in {"CSH011", "CSH012"} and n % 3 == 0:
+                    status = "cancelled"
+                row = {
+                    "transaction_id":f"TX{tx_id:010d}", "transaction_line_id":f"LN{tx_id:010d}",
+                    "store_id":store["store_id"], "business_date":business_day.isoformat(),
+                    "customer_id":rng.choice(customers)["customer_id"], "product_id":product["product_id"],
+                    "quantity":f"{quantity:.3f}", "unit_price":f"{price:.2f}",
+                    "discount_amount":"0.00", "line_total":f"{quantity*price:.2f}",
+                    "payment_method":rng.choice(["cash","card","wallet"]), "transaction_status":status,
+                    "cashier_id":cashier_id, "invoice_id":f"INV{tx_id:010d}", "currency_code":"EGP"
+                }
+                for rate_key, field, value, issue, detail in [
+                    ("negative_price","unit_price","-1.00","negative_price","Negative POS unit price"),
+                    ("unknown_item_code","product_id","ERP-UNKNOWN","unknown_item_code","Product code absent from ERP"),
+                    ("future_date","business_date","2026-12-15","future_business_date","Date outside Phase 1 window"),
+                ]:
+                    if rng.random() < rates[rate_key]:
+                        row[field] = value
+                        if issue == "negative_price": row["line_total"] = "-1.00"
+                        manifest.append({"problem_id":issue,"artifact_path":"",
+                            "record_id":row["transaction_line_id"],"injected_rate":rates[rate_key],"details":detail})
+                if rng.random() < rates["orphan_return"]:
+                    row["transaction_status"] = "returned"
+                    row["invoice_id"] = ""
+                    manifest.append({"problem_id":"return_without_original_invoice","artifact_path":"",
+                        "record_id":row["transaction_id"],"injected_rate":rates["orphan_return"],
+                        "details":"Return has no original invoice reference"})
+                rows.append(row)
+                all_rows.append(row)
+                tx_id += 1
+            relative = Path(f'branch_id={store["store_id"]}') / f'business_date={business_day.isoformat()}' / f'pos_{store["store_id"]}_{business_day.isoformat()}.csv'
+            target = daily_root / relative
+            write_csv(target, rows, daily_fields)
+            daily_file_count += 1
+            if rng.random() < rates["late_branch_file"]:
+                manifest.append({"problem_id":"late_branch_file","artifact_path":str(target.relative_to(output_dir)),
+                    "record_id":target.name,"injected_rate":rates["late_branch_file"],"details":"Delivery intentionally delayed"})
+            if rng.random() < rates["duplicate_file_delivery"]:
+                duplicate = target.with_name(target.stem + "_duplicate_delivery.csv")
+                write_csv(duplicate, rows, daily_fields)
+                manifest.append({"problem_id":"duplicate_file_delivery","artifact_path":str(duplicate.relative_to(output_dir)),
+                    "record_id":target.name,"injected_rate":rates["duplicate_file_delivery"],"details":"Same source payload delivered twice"})
+    # Map injected row-level problems to their source file using the transaction ID.
+    tx_file = {}
+    for file_path in daily_root.rglob("*.csv"):
+        if "_duplicate_delivery" in file_path.name: continue
+        with file_path.open("r", encoding="utf-8", newline="") as handle:
+            for row in csv.DictReader(handle):
+                tx_file[row["transaction_line_id"]] = str(file_path.relative_to(output_dir))
+                tx_file[row["transaction_id"]] = str(file_path.relative_to(output_dir))
+    for issue in manifest:
+        if not issue["artifact_path"] and issue["record_id"] in tx_file:
+            issue["artifact_path"] = tx_file[issue["record_id"]]
+    # Product price history supports SCD Type 2 practice.
+    price_history = []
+    for product in products:
+        effective = date(2026, 10, 1) + timedelta(days=rng.randint(0, 55))
+        old_price = float(product["unit_price"])
+        new_price = round(old_price * rng.uniform(0.92, 1.12), 2)
+        price_history.extend([
+            {"product_id":product["product_id"],"effective_from":"2026-09-01",
+             "effective_to":effective.isoformat(),"unit_price":f"{old_price:.2f}","is_current":False},
+            {"product_id":product["product_id"],"effective_from":effective.isoformat(),
+             "effective_to":"","unit_price":f"{new_price:.2f}","is_current":True},
+        ])
+    write_csv(output_dir/"pos"/"product_price_history.csv", price_history, list(price_history[0]))
+    promotions = [
+        {"promotion_id":"PROMO-SEP","promotion_name":"September Value Week","start_date":"2026-09-10","end_date":"2026-09-17"},
+        {"promotion_id":"PROMO-BF26","promotion_name":"Black Friday","start_date":"2026-11-27","end_date":"2026-11-30"},
+    ]
+    write_csv(output_dir/"pos"/"promotions.csv", promotions, list(promotions[0]))
+    seasonal = [
+        {"event":"Ramadan","event_date":"2026-02-18","seasonal_multiplier":2.5,"in_phase1_window":False},
+        {"event":"Black Friday","event_date":"2026-11-27","seasonal_multiplier":2.8,"in_phase1_window":True},
+    ]
+    write_csv(output_dir/"pos"/"seasonal_events.csv", seasonal, list(seasonal[0]))
+    cashiers = [{"cashier_id":f"CSH{i:03d}","cancellation_rate":0.72 if i in (11,12) else 0.025,
+                 "pattern":"abnormal" if i in (11,12) else "normal"} for i in range(1,13)]
+    write_csv(output_dir/"pos"/"cashier_cancellation_patterns.csv", cashiers, list(cashiers[0]))
+    for cashier in cashiers:
+        if cashier["pattern"] == "abnormal":
+            manifest.append({"problem_id":"abnormal_cashier_cancellations","artifact_path":"pos/cashier_cancellation_patterns.csv",
+                "record_id":cashier["cashier_id"],"injected_rate":cashier["cancellation_rate"],
+                "details":"Synthetic high cancellation rate"})
+    gaps = []
+    for store in stores:
+        for product in products[:max(1, int(len(products) * rates["inventory_gap"]))]:
+            system_qty = round(rng.uniform(0, 80), 3)
+            physical_qty = round(max(0, system_qty + rng.uniform(-12, 12)), 3)
+            gaps.append({"store_id":store["store_id"],"product_id":product["product_id"],
+                         "system_quantity":system_qty,"physical_quantity":physical_qty,
+                         "variance":round(physical_qty-system_qty, 3)})
+    write_csv(output_dir/"inventory"/"physical_count_gaps.csv", gaps, list(gaps[0]))
+    manifest.append({"problem_id":"system_physical_inventory_gap","artifact_path":"inventory/physical_count_gaps.csv",
+        "record_id":f"{len(gaps)}-count-lines","injected_rate":rates["inventory_gap"],
+        "details":"Physical count differs from system quantity"})
+    missing_categories = [{"product_id":p["product_id"],"category":"","original_category":p["category"]} for p in products[:5]]
+    write_csv(output_dir/"master"/"missing_categories.csv", missing_categories, list(missing_categories[0]))
+    manifest.append({"problem_id":"missing_product_category","artifact_path":"master/missing_categories.csv",
+        "record_id":"five-products","injected_rate":0.01,"details":"Category intentionally blank"})
+    write_csv(
+        output_dir / "master" / "customer_duplicate_candidates.csv",
+        customer_duplicate_candidates,
+        list(customer_duplicate_candidates[0]),
+    )
+    for candidate in customer_duplicate_candidates:
+        manifest.append({
+            "problem_id": candidate["match_type"],
+            "artifact_path": "master/customers.csv",
+            "record_id": candidate["candidate_customer_id"],
+            "injected_rate": 1.0,
+            "details": (
+                f"Compared with {candidate['customer_id']} using normalized phone "
+                f"and normalized full name only; email is ignored. "
+                f"Expected action: {candidate['expected_action']}."
+            ),
+        })
+    manifest.extend([
+        {"problem_id":"late_cdc_event","artifact_path":"inventory/messy_cdc_events.csv","record_id":"late_initial_insert",
+         "injected_rate":1.0,"details":"Initial CDC insert delivered after later events"},
+        {"problem_id":"out_of_order_cdc_delivery","artifact_path":"inventory/messy_cdc_events.csv","record_id":"shuffled_delivery",
+         "injected_rate":1.0,"details":"CDC rows shuffled before delivery"},
+    ])
+    write_csv(output_dir/"problems_manifest.csv", manifest,
+              ["problem_id","artifact_path","record_id","injected_rate","details"])
+    return {"pos_daily_files":daily_file_count,"pos_rows":len(all_rows),"problems_manifest_rows":len(manifest)}
+
+
+
+def generate_failure_test_files(output_dir: Path, large_file_mb: int = 100) -> dict[str, int]:
+    """Write isolated parser/load failure fixtures; never include these in the Raw upload set."""
+    failure_root = output_dir / "failure_tests"
+    schema_rows = [{"transaction_id":"FIX-001","store_id":"STR001","business_date":"2026-09-01",
+                    "product_id":"PRD001","quantity":1,"unexpected_source_column":"v2"},
+                   {"transaction_id":"FIX-002","store_id":"STR001","business_date":"2026-09-01",
+                    "product_id":"PRD002","quantity":2,"unexpected_source_column":"v2"}]
+    write_csv(failure_root / "schema_extra_column.csv", schema_rows, list(schema_rows[0]))
+    two_day_rows = [
+        {"transaction_id":"FIX-DAY-1","store_id":"STR001","business_date":"2026-09-01","product_id":"PRD001","quantity":1},
+        {"transaction_id":"FIX-DAY-2","store_id":"STR001","business_date":"2026-09-02","product_id":"PRD002","quantity":2},
+    ]
+    write_csv(failure_root / "two_days_one_file.csv", two_day_rows, list(two_day_rows[0]))
+    large_path = failure_root / "large_file.csv"
+    large_path.parent.mkdir(parents=True, exist_ok=True)
+    target_bytes = large_file_mb * 1024 * 1024
+    with large_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["row_id", "payload"])
+        row_id = 0
+        while handle.tell() < target_bytes:
+            writer.writerow([row_id, "L" * 900])
+            row_id += 1
+    return {"large_file_bytes": large_path.stat().st_size, "large_file_rows": row_id}
+
+
 def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]:
     contract = validate_contract(contract_path)
     rng = random.Random(seed)
     cities = contract["reference_entities"]["city_coordinates"]["rows"]
     products, stores, customers = generate_master_data(rng, cities)
+    base_customer_count = len(customers)
+    customer_duplicate_candidates = inject_customer_phone_duplicates(customers)
     baseline, truth = generate_inventory(rng, products, stores)
     messy = build_messy_delivery(baseline, rng)
     quarantine = build_quarantine_inputs(baseline)
     test_scenarios = build_cdc_test_scenarios()
+    inventory_snapshots = generate_inventory_snapshots(
+        baseline, products, stores, contract, seed
+    )
+    generation_config = contract["dataset_profile"]["phase_1"]["synthetic_generation"]
+    pos_summary = generate_pos_sources(
+        output_dir, products, stores, customers, seed,
+        generation_config["synthetic_problem_rates"], customer_duplicate_candidates,
+    )
+    failure_summary = generate_failure_test_files(
+        output_dir, int(generation_config.get("large_file_fixture_mb", 100))
+    )
 
     replayed = pandas_replay(baseline)
     if replayed != truth:
@@ -295,13 +703,28 @@ def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]
               CDC_FIELDS + ["test_case"])
     write_csv(output_dir / "inventory" / "inventory_cdc_test_scenarios.csv", test_scenarios,
               ["scenario_id", "arrival_order"] + CDC_FIELDS + ["expected_behavior"])
+    # Derived Gold artifact for local validation only; do not upload this file to Raw.
+    write_csv(
+        output_dir / "derived" / "fact_inventory_snapshot.csv",
+        inventory_snapshots,
+        [
+            "snapshot_date", "product_id", "store_id", "quantity_on_hand",
+            "quantity_reserved", "reorder_level", "unit_cost",
+        ],
+    )
 
     summary = {
         "contract_version": contract["contract"]["version"],
         "seed": seed,
-        "products": len(products), "stores": len(stores), "customers": len(customers),
+        "products": len(products), "stores": len(stores), "customers": base_customer_count,
+        "customer_rows_including_duplicates": len(customers),
+        "customer_duplicate_rows": len(customer_duplicate_candidates),
         "baseline_events": len(baseline), "messy_deliveries": len(messy),
         "ground_truth_keys": len(truth), "quarantine_fixtures": len(quarantine),
+        "inventory_snapshot_rows": len(inventory_snapshots),
+        "inventory_snapshot_expected_rows_assumption": int(
+            contract["dataset_profile"]["phase_1"]["inventory_snapshot_rows"]["expected_value"]
+        ),
         "explicit_cdc_test_scenario_rows": len(test_scenarios),
         "sequence_gaps": count_sequence_gaps(baseline),
         "water_named_products": sum("water" in p["product_name"].lower() for p in products),
@@ -309,6 +732,8 @@ def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]
         "baseline_matches_ground_truth": True,
         "messy_matches_ground_truth": True,
         "ground_truth_method": "direct state transitions; not reconstructed from CDC",
+        **failure_summary,
+        **pos_summary,
     }
     (output_dir / "generation_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     return summary
