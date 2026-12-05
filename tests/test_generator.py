@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import pandas as pd
+
 from src.generator.generate_phase1 import (
     build_cdc_test_scenarios,
     build_messy_delivery,
@@ -78,6 +80,7 @@ class GeneratorContractTests(unittest.TestCase):
                 "inventory/quarantined_test_events.csv",
                 "inventory/inventory_cdc_test_scenarios.csv",
                 "generation_summary.json",
+                "derived/fact_inventory_snapshot.csv",
             ]
             for relative in relative_files:
                 self.assertEqual((first / relative).read_bytes(), (second / relative).read_bytes())
@@ -86,10 +89,10 @@ class GeneratorContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp)
             summary = generate(self.contract, output, 20261130)
-            snapshots = __import__("pandas").read_csv(
+            snapshots = pd.read_csv(
                 output / "derived" / "fact_inventory_snapshot.csv"
             )
-            products = __import__("pandas").read_csv(
+            products = pd.read_csv(
                 output / "master" / "products.csv"
             )
 
@@ -173,14 +176,16 @@ class GeneratorContractTests(unittest.TestCase):
 
     def test_pandas_replay_ignores_same_payload_duplicate(self):
         events = [
-            {"product_id": "P1", "store_id": "S1", "op": "I", "seq": 1, "quantity_on_hand": "10.000"},
-            {"product_id": "P1", "store_id": "S1", "op": "U", "seq": 2, "quantity_on_hand": "7.000"},
-            {"product_id": "P1", "store_id": "S1", "op": "U", "seq": 2, "quantity_on_hand": "7.000"},
+            {"product_id": "P1", "store_id": "S1", "op": "I", "seq": 1,
+             "ts": "2026-09-01T00:00:00Z", "quantity_on_hand": "10.000"},
+            {"product_id": "P1", "store_id": "S1", "op": "U", "seq": 2,
+             "ts": "2026-09-02T00:00:00Z", "quantity_on_hand": "7.000"},
+            {"product_id": "P1", "store_id": "S1", "op": "U", "seq": 2,
+             "ts": "2026-09-02T00:00:00Z", "quantity_on_hand": "7.000"},
         ]
         result = pandas_replay(events)
         self.assertEqual(result[0]["quantity_on_hand"], "7.000")
         self.assertEqual(result[0]["last_seq"], 2)
-
 
 if __name__ == "__main__":
     unittest.main()
