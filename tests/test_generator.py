@@ -134,9 +134,11 @@ class GeneratorContractTests(unittest.TestCase):
                 )
                 if candidate["match_type"] == "true_duplicate_to_merge":
                     self.assertEqual(original_name, possible_name)
+                    self.assertNotEqual(original["email"], possible_match["email"])
                     self.assertEqual(candidate["expected_action"], "merge_duplicate_customer")
                 else:
                     self.assertNotEqual(original_name, possible_name)
+                    self.assertEqual(original["email"], possible_match["email"])
                     self.assertEqual(
                         candidate["expected_action"],
                         "keep_both_and_tag_shared_phone_not_duplicate",
