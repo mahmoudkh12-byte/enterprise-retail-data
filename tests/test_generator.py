@@ -81,7 +81,8 @@ class GeneratorContractTests(unittest.TestCase):
 
             # Every generated CSV is UTF-8 without a BOM.
             for csv_path in output.rglob("*.csv"):
-                self.assertNotEqual(csv_path.read_bytes()[:3], b"\xef\xbb\xbf", csv_path)
+                with csv_path.open("rb") as csv_file:
+                    self.assertNotEqual(csv_file.read(3), b"\xef\xbb\xbf", csv_path)
 
             products = list(csv.DictReader((output / "master" / "products.csv").open(encoding="utf-8", newline="")))
             beverage_prices = [float(row["unit_price"]) for row in products if row["category"] == "Beverages"]
