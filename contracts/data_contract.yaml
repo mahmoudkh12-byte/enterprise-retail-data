@@ -187,7 +187,7 @@ source_entities:
       - { name: store_id, type: STRING, nullable: false, unique: true }
       - { name: store_code, type: STRING, nullable: false, unique: true }
       - { name: store_name, type: STRING, nullable: false }
-      - { name: store_type, type: STRING, nullable: false, allowed_values: [Physical, Online] }
+      - { name: store_type, type: STRING, nullable: false, allowed_values: [Physical] }
       - { name: country, type: STRING, nullable: false }
       - { name: city, type: STRING, nullable: false }
       - { name: address, type: STRING, nullable: true }
@@ -334,6 +334,20 @@ source_entities:
       - "discount_amount is an absolute monetary amount, not a percentage."
       - "line_total = round(quantity * unit_price - discount_amount, 2) and must be >= 0."
       - "A transaction line is eligible for FactSales only when its parent transaction_status is completed."
+
+  pos_ingestion_metadata:
+    source: pos
+    grain: one_row_per_delivered_file
+    primary_key: [ingestion_batch_id]
+    columns:
+      - { name: source_file_name, type: STRING, nullable: false }
+      - { name: checksum, type: STRING, nullable: false }
+      - { name: ingestion_batch_id, type: STRING, nullable: false, unique: true }
+      - { name: ingested_at_utc, type: TIMESTAMP, nullable: false, timezone: UTC }
+    quality_rules:
+      - "Record one metadata row for each delivered POS file."
+      - "Use source_file_name, checksum, and ingestion_batch_id to identify and trace each delivery."
+      - "An identical file re-delivery is idempotent; a conflicting payload for the same business key is quarantined."
 
   clickstream_event:
     source: online_events
@@ -514,7 +528,19 @@ source_policies:
       less than or equal to D. Weekend and holiday dates carry forward the last
       published rate; never use a future rate.
     missing_prior_rate: "Do not silently substitute a future rate; quarantine or leave conversion unavailable pending owner-approved handling."
-    pending: "Validate EGP support and historical Phase 1 dates with a real API smoke test before implementation sign-off; the 3-calendar-day staleness policy is approved."
+    phase_1_usage: reference_table_only
+    sales_usage: none
+    pending: "Eman owns the real API smoke test as part of ingestion implementation; it is not a blocker for contract approval. FX rates are retained as a Phase 1 reference table and are not used in sales calculations."
+
+  weather_observations:
+    status: schema_defined_api_smoke_test_pending
+    provider: Open-Meteo Historical Weather API
+    temperature_unit: celsius
+    rainfall_unit: mm
+    observation_date_timezone: Africa/Cairo
+    retrieved_at_timezone: UTC
+    forecast_usage: out_of_scope
+    pending: "Eman owns the historical API smoke test as part of ingestion implementation; it is not a blocker for contract approval."
 
 reference_entities:
   city_coordinates:
