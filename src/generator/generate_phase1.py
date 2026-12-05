@@ -391,6 +391,160 @@ def generate_inventory_snapshots(
     return snapshots
 
 
+
+def generate_pos_sources(output_dir: Path, products: list[dict[str, Any]],
+                         stores: list[dict[str, Any]], customers: list[dict[str, Any]],
+                         seed: int) -> dict[str, int]:
+    """Generate deterministic synthetic POS deliveries and a row-level issue manifest."""
+    rng = random.Random(seed ^ 0x504F535F)
+    rates = {
+        "missing_branch_day": 0.01, "late_branch_file": 0.05,
+        "duplicate_file_delivery": 0.01, "negative_price": 0.002,
+        "unknown_item_code": 0.005, "future_date": 0.001,
+        "orphan_return": 0.005, "inventory_gap": 0.02,
+    }
+    manifest: list[dict[str, Any]] = []
+    daily_fields = ["transaction_id", "transaction_line_id", "store_id", "business_date",
+                    "customer_id", "product_id", "quantity", "unit_price", "discount_amount",
+                    "line_total", "payment_method", "transaction_status", "cashier_id",
+                    "invoice_id", "currency_code"]
+    tx_id = 0
+    daily_file_count = 0
+    all_rows: list[dict[str, Any]] = []
+    daily_root = output_dir / "pos" / "daily"
+    for store in stores:
+        for day_offset in range(90):
+            business_day = date(2026, 9, 1) + timedelta(days=day_offset)
+            if rng.random() < rates["missing_branch_day"]:
+                manifest.append({"problem_id":"missing_branch_day","artifact_path":"",
+                    "record_id":f'{store["store_id"]}:{business_day.isoformat()}',
+                    "injected_rate":rates["missing_branch_day"],"details":"Branch-day file intentionally absent"})
+                continue
+            rows = []
+            volume_factor = 2.8 if business_day == date(2026, 11, 27) else 1.0
+            for n in range(max(5, int(rng.randint(5, 12) * volume_factor))):
+                product = rng.choice(products)
+                quantity = round(rng.uniform(1, 4), 3)
+                price = float(product["unit_price"])
+                cashier_id = f"CSH{(n % 12) + 1:03d}"
+                status = "cancelled" if rng.random() < 0.025 else "completed"
+                if cashier_id in {"CSH011", "CSH012"} and n % 3 == 0:
+                    status = "cancelled"
+                row = {
+                    "transaction_id":f"TX{tx_id:010d}", "transaction_line_id":f"LN{tx_id:010d}",
+                    "store_id":store["store_id"], "business_date":business_day.isoformat(),
+                    "customer_id":rng.choice(customers)["customer_id"], "product_id":product["product_id"],
+                    "quantity":f"{quantity:.3f}", "unit_price":f"{price:.2f}",
+                    "discount_amount":"0.00", "line_total":f"{quantity*price:.2f}",
+                    "payment_method":rng.choice(["cash","card","wallet"]), "transaction_status":status,
+                    "cashier_id":cashier_id, "invoice_id":f"INV{tx_id:010d}", "currency_code":"EGP"
+                }
+                for rate_key, field, value, issue, detail in [
+                    ("negative_price","unit_price","-1.00","negative_price","Negative POS unit price"),
+                    ("unknown_item_code","product_id","ERP-UNKNOWN","unknown_item_code","Product code absent from ERP"),
+                    ("future_date","business_date","2026-12-15","future_business_date","Date outside Phase 1 window"),
+                ]:
+                    if rng.random() < rates[rate_key]:
+                        row[field] = value
+                        if issue == "negative_price": row["line_total"] = "-1.00"
+                        manifest.append({"problem_id":issue,"artifact_path":"",
+                            "record_id":row["transaction_line_id"],"injected_rate":rates[rate_key],"details":detail})
+                if rng.random() < rates["orphan_return"]:
+                    row["transaction_status"] = "returned"
+                    row["invoice_id"] = ""
+                    manifest.append({"problem_id":"return_without_original_invoice","artifact_path":"",
+                        "record_id":row["transaction_id"],"injected_rate":rates["orphan_return"],
+                        "details":"Return has no original invoice reference"})
+                rows.append(row)
+                all_rows.append(row)
+                tx_id += 1
+            relative = Path(f'branch_id={store["store_id"]}') / f'business_date={business_day.isoformat()}' / f'pos_{store["store_id"]}_{business_day.isoformat()}.csv'
+            target = daily_root / relative
+            write_csv(target, rows, daily_fields)
+            daily_file_count += 1
+            if rng.random() < rates["late_branch_file"]:
+                manifest.append({"problem_id":"late_branch_file","artifact_path":str(target.relative_to(output_dir)),
+                    "record_id":target.name,"injected_rate":rates["late_branch_file"],"details":"Delivery intentionally delayed"})
+            if rng.random() < rates["duplicate_file_delivery"]:
+                duplicate = target.with_name(target.stem + "_duplicate_delivery.csv")
+                write_csv(duplicate, rows, daily_fields)
+                manifest.append({"problem_id":"duplicate_file_delivery","artifact_path":str(duplicate.relative_to(output_dir)),
+                    "record_id":target.name,"injected_rate":rates["duplicate_file_delivery"],"details":"Same source payload delivered twice"})
+    # Map injected row-level problems to their source file using the transaction ID.
+    tx_file = {}
+    for file_path in daily_root.rglob("*.csv"):
+        if "_duplicate_delivery" in file_path.name: continue
+        with file_path.open("r", encoding="utf-8", newline="") as handle:
+            for row in csv.DictReader(handle):
+                tx_file[row["transaction_line_id"]] = str(file_path.relative_to(output_dir))
+                tx_file[row["transaction_id"]] = str(file_path.relative_to(output_dir))
+    for issue in manifest:
+        if not issue["artifact_path"] and issue["record_id"] in tx_file:
+            issue["artifact_path"] = tx_file[issue["record_id"]]
+    # Product price history supports SCD Type 2 practice.
+    price_history = []
+    for product in products:
+        effective = date(2026, 10, 1) + timedelta(days=rng.randint(0, 55))
+        old_price = float(product["unit_price"])
+        new_price = round(old_price * rng.uniform(0.92, 1.12), 2)
+        price_history.extend([
+            {"product_id":product["product_id"],"effective_from":"2026-09-01",
+             "effective_to":effective.isoformat(),"unit_price":f"{old_price:.2f}","is_current":False},
+            {"product_id":product["product_id"],"effective_from":effective.isoformat(),
+             "effective_to":"","unit_price":f"{new_price:.2f}","is_current":True},
+        ])
+    write_csv(output_dir/"pos"/"product_price_history.csv", price_history, list(price_history[0]))
+    promotions = [
+        {"promotion_id":"PROMO-SEP","promotion_name":"September Value Week","start_date":"2026-09-10","end_date":"2026-09-17"},
+        {"promotion_id":"PROMO-BF26","promotion_name":"Black Friday","start_date":"2026-11-27","end_date":"2026-11-30"},
+    ]
+    write_csv(output_dir/"pos"/"promotions.csv", promotions, list(promotions[0]))
+    seasonal = [
+        {"event":"Ramadan","event_date":"2026-02-18","seasonal_multiplier":2.5,"in_phase1_window":False},
+        {"event":"Black Friday","event_date":"2026-11-27","seasonal_multiplier":2.8,"in_phase1_window":True},
+    ]
+    write_csv(output_dir/"pos"/"seasonal_events.csv", seasonal, list(seasonal[0]))
+    cashiers = [{"cashier_id":f"CSH{i:03d}","cancellation_rate":0.72 if i in (11,12) else 0.025,
+                 "pattern":"abnormal" if i in (11,12) else "normal"} for i in range(1,13)]
+    write_csv(output_dir/"pos"/"cashier_cancellation_patterns.csv", cashiers, list(cashiers[0]))
+    for cashier in cashiers:
+        if cashier["pattern"] == "abnormal":
+            manifest.append({"problem_id":"abnormal_cashier_cancellations","artifact_path":"pos/cashier_cancellation_patterns.csv",
+                "record_id":cashier["cashier_id"],"injected_rate":cashier["cancellation_rate"],
+                "details":"Synthetic high cancellation rate"})
+    gaps = []
+    for store in stores:
+        for product in products[:max(1, int(len(products) * rates["inventory_gap"]))]:
+            system_qty = round(rng.uniform(0, 80), 3)
+            physical_qty = round(max(0, system_qty + rng.uniform(-12, 12)), 3)
+            gaps.append({"store_id":store["store_id"],"product_id":product["product_id"],
+                         "system_quantity":system_qty,"physical_quantity":physical_qty,
+                         "variance":round(physical_qty-system_qty, 3)})
+    write_csv(output_dir/"inventory"/"physical_count_gaps.csv", gaps, list(gaps[0]))
+    manifest.append({"problem_id":"system_physical_inventory_gap","artifact_path":"inventory/physical_count_gaps.csv",
+        "record_id":f"{len(gaps)}-count-lines","injected_rate":rates["inventory_gap"],
+        "details":"Physical count differs from system quantity"})
+    missing_categories = [{"product_id":p["product_id"],"category":"","original_category":p["category"]} for p in products[:5]]
+    write_csv(output_dir/"master"/"missing_categories.csv", missing_categories, list(missing_categories[0]))
+    manifest.append({"problem_id":"missing_product_category","artifact_path":"master/missing_categories.csv",
+        "record_id":"five-products","injected_rate":0.01,"details":"Category intentionally blank"})
+    duplicate_customers = [{"customer_id":customers[i]["customer_id"],"duplicate_customer_id":f'DUP{customers[i]["customer_id"]}',
+        "phone_national":"01000000000","phone_plus20":"+201000000000","phone_0020":"00201000000000"}
+        for i in range(0, 200, 20)]
+    write_csv(output_dir/"master"/"customer_duplicate_candidates.csv", duplicate_customers, list(duplicate_customers[0]))
+    manifest.append({"problem_id":"duplicate_customer_phone_formats","artifact_path":"master/customer_duplicate_candidates.csv",
+        "record_id":"10-candidates","injected_rate":0.01,"details":"Same synthetic customer represented with 01x, +20 and 0020 formats"})
+    manifest.extend([
+        {"problem_id":"late_cdc_event","artifact_path":"inventory/messy_cdc_events.csv","record_id":"late_initial_insert",
+         "injected_rate":1.0,"details":"Initial CDC insert delivered after later events"},
+        {"problem_id":"out_of_order_cdc_delivery","artifact_path":"inventory/messy_cdc_events.csv","record_id":"shuffled_delivery",
+         "injected_rate":1.0,"details":"CDC rows shuffled before delivery"},
+    ])
+    write_csv(output_dir/"problems_manifest.csv", manifest,
+              ["problem_id","artifact_path","record_id","injected_rate","details"])
+    return {"pos_daily_files":daily_file_count,"pos_rows":len(all_rows),"problems_manifest_rows":len(manifest)}
+
+
 def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]:
     contract = validate_contract(contract_path)
     rng = random.Random(seed)
@@ -403,6 +557,7 @@ def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]
     inventory_snapshots = generate_inventory_snapshots(
         baseline, products, stores, contract, seed
     )
+    pos_summary = generate_pos_sources(output_dir, products, stores, customers, seed)
 
     replayed = pandas_replay(baseline)
     if replayed != truth:
@@ -449,6 +604,7 @@ def generate(contract_path: Path, output_dir: Path, seed: int) -> dict[str, Any]
         "baseline_matches_ground_truth": True,
         "messy_matches_ground_truth": True,
         "ground_truth_method": "direct state transitions; not reconstructed from CDC",
+        **pos_summary,
     }
     (output_dir / "generation_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     return summary
