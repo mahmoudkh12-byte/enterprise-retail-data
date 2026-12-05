@@ -20,7 +20,8 @@ class GeneratorContractTests(unittest.TestCase):
 
     def test_contract_and_city_reference(self):
         contract = validate_contract(self.contract)
-        self.assertIn(contract["contract"]["version"], {"0.3.0", "0.4.0"})
+        self.assertEqual(contract["contract"]["version"], "0.4.0")
+        self.assertEqual(contract["contract"]["status"], "approved")
         self.assertEqual(len(contract['reference_entities']['city_coordinates']['rows']), 10)
 
     def test_generation_is_deterministic_and_reconciles(self):
@@ -80,6 +81,52 @@ class GeneratorContractTests(unittest.TestCase):
             ]
             for relative in relative_files:
                 self.assertEqual((first / relative).read_bytes(), (second / relative).read_bytes())
+
+    def test_inventory_snapshot_enrichment_matches_contract_rules(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp)
+            summary = generate(self.contract, output, 20261130)
+            snapshots = __import__("pandas").read_csv(
+                output / "derived" / "fact_inventory_snapshot.csv"
+            )
+            products = __import__("pandas").read_csv(
+                output / "master" / "products.csv"
+            )
+
+            self.assertEqual(snapshots["snapshot_date"].nunique(), 13)
+            self.assertLessEqual(len(snapshots), 130000)
+            self.assertTrue((snapshots["quantity_reserved"] >= 0).all())
+            self.assertTrue(
+                (snapshots["quantity_reserved"] <= snapshots["quantity_on_hand"]).all()
+            )
+            self.assertTrue((snapshots["reorder_level"] >= 0).all())
+            self.assertTrue(
+                (snapshots.groupby("product_id")["reorder_level"].nunique() == 1).all()
+            )
+            expected_cost = products.set_index("product_id")["unit_cost"]
+            actual_cost = snapshots["product_id"].map(expected_cost)
+            self.assertTrue((actual_cost == snapshots["unit_cost"]).all())
+            self.assertEqual(summary["inventory_snapshot_rows"], len(snapshots))
+            self.assertEqual(summary["inventory_snapshot_expected_rows_assumption"], 130000)
+
+    def test_pandas_replay_rejects_conflicts_and_timestamp_regressions(self):
+        conflicting = [
+            {"product_id": "P1", "store_id": "S1", "op": "U", "seq": 2,
+             "ts": "2026-09-02T00:00:00Z", "quantity_on_hand": "7.000"},
+            {"product_id": "P1", "store_id": "S1", "op": "U", "seq": 2,
+             "ts": "2026-09-02T00:00:00Z", "quantity_on_hand": "8.000"},
+        ]
+        with self.assertRaises(ValueError):
+            pandas_replay(conflicting)
+
+        regressing = [
+            {"product_id": "P1", "store_id": "S1", "op": "I", "seq": 1,
+             "ts": "2026-09-02T00:00:00Z", "quantity_on_hand": "10.000"},
+            {"product_id": "P1", "store_id": "S1", "op": "U", "seq": 2,
+             "ts": "2026-09-01T00:00:00Z", "quantity_on_hand": "7.000"},
+        ]
+        with self.assertRaises(ValueError):
+            pandas_replay(regressing)
 
     def test_sequence_gap_metric(self):
         events = [
