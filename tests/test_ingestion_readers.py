@@ -93,7 +93,10 @@ class FakeReader:
 class FakeSpark:
     def __init__(self):
         self.calls = []
-        self.read = FakeReader(self)
+        
+    @property
+    def read(self):
+        return FakeReader(self)
 
 
 class RawReaderTests(unittest.TestCase):
