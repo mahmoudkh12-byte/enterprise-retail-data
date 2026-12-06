@@ -218,7 +218,7 @@ actual_b = current_df.filter(F.col("product_id") == "P_B").select(
         "is_deleted",
         "last_seq",
     )
- comparison = compare_with_ground_truth(
+comparison = compare_with_ground_truth(
         actual_b,
         mismatched_gt
     )
