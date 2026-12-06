@@ -164,7 +164,7 @@ sources:
     provider: Frankfurter V2
     entities:
       - fx_rates
-    status: schema_defined_api_smoke_test_pending
+    status: validated
 
   - name: weather_api
     owner: Eman
@@ -172,7 +172,7 @@ sources:
     provider: Open-Meteo Historical Weather API
     entities:
       - weather_observations
-    status: schema_defined_api_smoke_test_pending
+    status: validated
 
   - name: online_events
     simulator_owner: Habiba
@@ -588,7 +588,7 @@ business_rules:
 
 source_policies:
   fx_rates:
-    status: schema_defined_api_smoke_test_pending
+    status: validated
     provider: Frankfurter V2
     quote_direction: "1 EGP = exchange_rate USD"
     precision: "DECIMAL(18,8)"
@@ -602,17 +602,17 @@ source_policies:
     missing_prior_rate: "Do not silently substitute a future rate; quarantine or leave conversion unavailable pending owner-approved handling."
     phase_1_usage: reference_table_only
     sales_usage: none
-    pending: "Eman owns the real API smoke test as part of ingestion implementation; it is not a blocker for contract approval. FX rates are retained as a Phase 1 reference table and are not used in sales calculations."
+    validation: "Contract-driven row validation and mocked API tests passed for schema conformance, date boundaries, malformed and empty responses, retry, and idempotent reruns. Live provider requests were not executed in CI. FX rates remain a Phase 1 reference table and are not used in sales calculations."
 
   weather_observations:
-    status: schema_defined_api_smoke_test_pending
+    status: validated
     provider: Open-Meteo Historical Weather API
     temperature_unit: celsius
     rainfall_unit: mm
     observation_date_timezone: Africa/Cairo
     retrieved_at_timezone: UTC
     forecast_usage: out_of_scope
-    pending: "Eman owns the historical API smoke test as part of ingestion implementation; it is not a blocker for contract approval."
+    validation: "Contract-driven row validation and mocked API tests passed for schema conformance, date boundaries, malformed and empty responses, retry, nullable weather fields, and idempotent reruns. Live provider requests were not executed in CI."
 
 reference_entities:
   city_coordinates:
