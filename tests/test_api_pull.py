@@ -670,6 +670,49 @@ def test_running_full_pull_twice_replaces_normalized_snapshots_without_duplicate
     assert len(raw_responses) == 22
 
 
+def test_weather_nullable_fields_follow_contract_and_bad_values_show_row():
+    contract = make_contract()
+    cities = api_pull.get_city_coordinates(contract)
+    payload = make_weather_payload()
+    payload["daily"]["temperature_2m_mean"][0] = None
+    payload["daily"]["weather_code"][0] = None
+
+    rows = api_pull.normalize_weather_payload(
+        payload=payload,
+        city=cities[0]["city"],
+        latitude=cities[0]["latitude"],
+        longitude=cities[0]["longitude"],
+        start=START_DATE,
+        end_exclusive=END_DATE_EXCLUSIVE,
+        retrieved_at=RETRIEVED_AT,
+    )
+    api_pull.validate_contract_rows(
+        contract,
+        "weather_observations",
+        rows,
+        START_DATE,
+        END_DATE_EXCLUSIVE,
+    )
+    assert rows[0]["temperature_mean"] is None
+    assert rows[0]["weather_code"] is None
+
+    malformed_payload = make_weather_payload()
+    malformed_payload["daily"]["temperature_2m_mean"][0] = "not-a-number"
+
+    with pytest.raises(ValueError, match="Invalid Open-Meteo row") as error:
+        api_pull.normalize_weather_payload(
+            payload=malformed_payload,
+            city=cities[0]["city"],
+            latitude=cities[0]["latitude"],
+            longitude=cities[0]["longitude"],
+            start=START_DATE,
+            end_exclusive=END_DATE_EXCLUSIVE,
+            retrieved_at=RETRIEVED_AT,
+        )
+
+    assert "not-a-number" in str(error.value)
+
+
 # ============================================================
 # END OF FILE
 # ============================================================
