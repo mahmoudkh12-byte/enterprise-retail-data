@@ -1,198 +1,5 @@
-from pyspark.sql import DataFrame, SparkSession
-from pyspark.sql import functions as F
-from pyspark.sql.types import DoubleType, StringType, StructField, StructType
-from pyspark.sql.window import Window
-
-INVENTORY_CDC_SCHEMA = StructType(
-    [
-        StructField("product_id", StringType(), True),
-        StructField("store_id", StringType(), True),
-        StructField("op", StringType(), True),
-        StructField("seq", StringType(), True),
-        StructField("ts", StringType(), True),
-        StructField("quantity_on_hand", DoubleType(), True),
-    ]
-)
-
-
-def read_inventory_cdc_stream(
-    spark: SparkSession,
-    source_path: str,
-    file_format: str = "json",
-    schema: StructType = INVENTORY_CDC_SCHEMA,
-) -> DataFrame:
-    """Read inventory CDC events stream using the contract schema."""
-    return (
-        spark.readStream.format(file_format)
-        .schema(schema)
-        .load(source_path)
-    )
-
-
-def clean_and_order_cdc_events(
-    events_df: DataFrame,
-) -> tuple[DataFrame, DataFrame]:
-    """
-    Separate conflicting duplicates (same seq, different payload) into quarantine_df,
-    drop exact duplicates (same seq and same payload), and order valid events by seq and ts.
-    """
-    if events_df.rdd.isEmpty():
-        empty_df = events_df.sparkSession.createDataFrame([], INVENTORY_CDC_SCHEMA)
-        return empty_df, empty_df
-
-    normalized_df = (
-        events_df.withColumn("op", F.upper(F.trim(F.col("op"))))
-        .withColumn("event_ts", F.to_timestamp(F.col("ts")))
-        .withColumn("seq_num", F.col("seq").cast("long"))
-        .withColumn(
-            "payload_sig",
-            F.sha2(
-                F.concat_ws(
-                    "||",
-                    F.coalesce(F.col("product_id").cast("string"), F.lit("")),
-                    F.coalesce(F.col("store_id").cast("string"), F.lit("")),
-                    F.coalesce(F.col("op").cast("string"), F.lit("")),
-                    F.coalesce(F.col("ts").cast("string"), F.lit("")),
-                    F.coalesce(F.col("quantity_on_hand").cast("string"), F.lit("NULL")),
-                ),
-                256,
-            ),
-        )
-    )
-
-    distinct_payloads_per_seq = (
-        normalized_df.groupBy("seq")
-        .agg(F.countDistinct("payload_sig").alias("distinct_payload_count"))
-        .filter(F.col("distinct_payload_count") > 1)
-        .select("seq")
-    )
-
-    quarantine_df = (
-        normalized_df.join(F.broadcast(distinct_payloads_per_seq), on="seq", how="inner")
-        .drop("event_ts", "seq_num", "payload_sig")
-    )
-
-    valid_df = (
-        normalized_df.join(F.broadcast(distinct_payloads_per_seq), on="seq", how="left_anti")
-        .dropDuplicates(["seq", "payload_sig"])
-    )
-
-    ordered_df = (
-        valid_df.orderBy(
-            F.col("seq_num").asc_nulls_last(),
-            F.col("event_ts").asc_nulls_last(),
-            F.col("seq").asc_nulls_last(),
-        )
-        .drop("event_ts", "seq_num", "payload_sig")
-    )
-
-    return ordered_df, quarantine_df
-
-
-def compute_current_inventory(ordered_events_df: DataFrame) -> DataFrame:
-    """
-    Compute current inventory state per (product_id, store_id).
-    Delete ('D') keeps the row with is_deleted=True and quantity_on_hand=None (null).
-    """
-    out_schema = (
-        "product_id string, store_id string, quantity_on_hand double, "
-        "is_deleted boolean, last_seq string, last_ts string"
-    )
-    if ordered_events_df.rdd.isEmpty():
-        return ordered_events_df.sparkSession.createDataFrame([], out_schema)
-
-    prepared_df = (
-        ordered_events_df.withColumn("op_clean", F.upper(F.trim(F.col("op"))))
-        .withColumn("event_ts", F.to_timestamp(F.col("ts")))
-        .withColumn("seq_num", F.col("seq").cast("long"))
-    )
-
-    latest_window = Window.partitionBy("product_id", "store_id").orderBy(
-        F.col("seq_num").desc_nulls_last(),
-        F.col("event_ts").desc_nulls_last(),
-        F.col("seq").desc_nulls_last(),
-    )
-
-    latest_df = (
-        prepared_df.withColumn("_rn", F.row_number().over(latest_window))
-        .filter(F.col("_rn") == 1)
-        .drop("_rn")
-    )
-
-    return latest_df.select(
-        F.col("product_id"),
-        F.col("store_id"),
-        F.when(F.col("op_clean") == "D", F.lit(None).cast("double"))
-        .otherwise(F.col("quantity_on_hand").cast("double"))
-        .alias("quantity_on_hand"),
-        F.when(F.col("op_clean") == "D", F.lit(True))
-        .otherwise(F.lit(False))
-        .alias("is_deleted"),
-        F.col("seq").alias("last_seq"),
-        F.col("ts").alias("last_ts"),
-    )
-
-
-def compare_with_ground_truth(
-    actual_df: DataFrame,
-    expected_df: DataFrame,
-    tol: float = 1e-6,
-) -> DataFrame:
-    """
-    Compare computed inventory against ground truth per (product_id, store_id),
-    handling null quantity_on_hand for deleted items.
-    """
-    joined_df = (
-        actual_df.alias("act")
-        .join(
-            expected_df.alias("exp"),
-            on=["product_id", "store_id"],
-            how="full_outer",
-        )
-        .withColumn("actual_qty", F.col("act.quantity_on_hand").cast("double"))
-        .withColumn("expected_qty", F.col("exp.quantity_on_hand").cast("double"))
-        .withColumn(
-            "actual_deleted",
-            F.coalesce(F.col("act.is_deleted"), F.lit(False)),
-        )
-        .withColumn(
-            "expected_deleted",
-            F.coalesce(F.col("exp.is_deleted"), F.lit(False)),
-        )
-        .withColumn(
-            "qty_matches",
-            F.when(
-                F.col("actual_qty").isNull() & F.col("expected_qty").isNull(),
-                F.lit(True),
-            )
-            .when(
-                F.col("actual_qty").isNotNull()
-                & F.col("expected_qty").isNotNull()
-                & (F.abs(F.col("actual_qty") - F.col("expected_qty")) <= F.lit(tol)),
-                F.lit(True),
-            )
-            .otherwise(F.lit(False)),
-        )
-        .withColumn(
-            "is_match",
-            F.col("qty_matches") & (F.col("actual_deleted") == F.col("expected_deleted")),
-        )
-    )
-
-    return joined_df.select(
-        "product_id",
-        "store_id",
-        "actual_qty",
-        "expected_qty",
-        "actual_deleted",
-        "expected_deleted",
-        "is_match",
-    )
-
-
-
-
 from decimal import Decimal
+
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import (
@@ -243,46 +50,110 @@ def read_inventory_cdc_stream(
     return reader.load(source_path)
 
 
-def _cast_contract_events(df: DataFrame) -> DataFrame:
-    """Cast incoming raw/batch events to contract types without dropping rows."""
-    return (
-        df.withColumn("product_id", F.trim(F.col("product_id").cast("string")))
-        .withColumn("store_id", F.trim(F.col("store_id").cast("string")))
-        .withColumn("op", F.upper(F.trim(F.col("op").cast("string"))))
-        .withColumn("seq", F.col("seq").cast(LongType()))
-        .withColumn("ts", F.to_timestamp(F.col("ts")))
-        .withColumn("quantity_on_hand", F.col("quantity_on_hand").cast(QTY_TYPE))
+def _cast_and_flag_contract_events(df: DataFrame) -> DataFrame:
+    """
+    Cast incoming events to contract types and flag rows with invalid casts
+    instead of silently letting bad values become null in valid rows.
+    """
+    raw_product = F.trim(F.col("product_id").cast("string"))
+    raw_store = F.trim(F.col("store_id").cast("string"))
+    raw_op = F.upper(F.trim(F.col("op").cast("string")))
+    raw_seq_str = F.trim(F.col("seq").cast("string"))
+    raw_ts_str = F.trim(F.col("ts").cast("string"))
+    raw_qty_str = F.trim(F.col("quantity_on_hand").cast("string"))
+
+    cast_seq = raw_seq_str.cast(LongType())
+    cast_ts = F.to_timestamp(F.col("ts"))
+    cast_qty = raw_qty_str.cast(QTY_TYPE)
+
+    invalid_seq = (
+        raw_seq_str.isNotNull()
+        & (raw_seq_str != "")
+        & (F.lower(raw_seq_str) != "null")
+        & cast_seq.isNull()
+    ) | cast_seq.isNull()
+
+    invalid_ts = (
+        raw_ts_str.isNotNull()
+        & (raw_ts_str != "")
+        & (F.lower(raw_ts_str) != "null")
+        & cast_ts.isNull()
     )
+
+    invalid_qty = (
+        raw_qty_str.isNotNull()
+        & (raw_qty_str != "")
+        & (F.lower(raw_qty_str) != "null")
+        & cast_qty.isNull()
+    )
+
+    invalid_keys = (
+        raw_product.isNull()
+        | (raw_product == "")
+        | raw_store.isNull()
+        | (raw_store == "")
+    )
+
+    invalid_op = ~raw_op.isin("I", "U", "D")
+
+    has_cast_error = (
+        invalid_keys | invalid_op | invalid_seq | invalid_ts | invalid_qty
+    )
+
+    return (
+        df.withColumn("product_id", raw_product)
+        .withColumn("store_id", raw_store)
+        .withColumn("op", raw_op)
+        .withColumn("seq", cast_seq)
+        .withColumn("ts", cast_ts)
+        .withColumn("quantity_on_hand", cast_qty)
+        .withColumn("_has_cast_error", has_cast_error)
+    )
+
+
+def _cast_contract_events(df: DataFrame) -> DataFrame:
+    """Cast incoming raw/batch events to contract types."""
+    return _cast_and_flag_contract_events(df).drop("_has_cast_error")
 
 
 def clean_and_order_cdc_events(
     events_df: DataFrame,
 ) -> tuple[DataFrame, DataFrame]:
     """
-    1) Group/check duplicates by (product_id, store_id, seq):
+    1) Route invalid/failed-cast rows to quarantine.
+    2) Group/check duplicates by (product_id, store_id, seq):
        - Same (product_id, store_id, seq) & same payload -> drop exact duplicate.
        - Same (product_id, store_id, seq) & different payload -> send to quarantine.
-    2) Check timestamp regression per (product_id, store_id) ordered by seq:
+    3) Check timestamp regression per (product_id, store_id) ordered by seq:
        - If a higher seq has an earlier ts than a lower seq -> send to quarantine.
-    3) Return (ordered_df, quarantine_df) with contract columns.
+    4) Return (ordered_df, quarantine_df) with contract columns.
     """
+    contract_cols = ["product_id", "store_id", "op", "seq", "ts", "quantity_on_hand"]
+
     if events_df.rdd.isEmpty():
         empty_df = events_df.sparkSession.createDataFrame([], INVENTORY_CDC_SCHEMA)
         return empty_df, empty_df
 
-    typed_df = _cast_contract_events(events_df).withColumn(
-        "payload_sig",
-        F.sha2(
-            F.concat_ws(
-                "||",
-                F.coalesce(F.col("product_id"), F.lit("")),
-                F.coalesce(F.col("store_id"), F.lit("")),
-                F.coalesce(F.col("op"), F.lit("")),
-                F.coalesce(F.col("ts").cast("string"), F.lit("NULL")),
-                F.coalesce(F.col("quantity_on_hand").cast("string"), F.lit("NULL")),
+    flagged_df = _cast_and_flag_contract_events(events_df)
+    cast_error_df = flagged_df.filter(F.col("_has_cast_error")).drop("_has_cast_error")
+
+    typed_df = (
+        flagged_df.filter(~F.col("_has_cast_error"))
+        .drop("_has_cast_error")
+        .withColumn(
+            "payload_sig",
+            F.sha2(
+                F.concat_ws(
+                    "||",
+                    F.coalesce(F.col("product_id"), F.lit("")),
+                    F.coalesce(F.col("store_id"), F.lit("")),
+                    F.coalesce(F.col("op"), F.lit("")),
+                    F.coalesce(F.col("ts").cast("string"), F.lit("NULL")),
+                    F.coalesce(F.col("quantity_on_hand").cast("string"), F.lit("NULL")),
+                ),
+                256,
             ),
-            256,
-        ),
+        )
     )
 
     # 1. Conflicting payloads for the exact same (product_id, store_id, seq)
@@ -297,7 +168,7 @@ def clean_and_order_cdc_events(
         F.broadcast(key_seq_conflicts),
         on=["product_id", "store_id", "seq"],
         how="inner",
-    )
+    ).drop("payload_sig")
 
     # Deduplicate exact duplicates on (product_id, store_id, seq, payload_sig)
     dedup_key_seq_df = (
@@ -307,16 +178,15 @@ def clean_and_order_cdc_events(
             how="left_anti",
         )
         .dropDuplicates(["product_id", "store_id", "seq", "payload_sig"])
+        .drop("payload_sig")
     )
 
     # 2. Timestamp regression check per (product_id, store_id) along increasing seq
-    key_seq_order = Window.partitionBy("product_id", "store_id").orderBy(
-        F.col("seq").asc_nulls_last(),
-        F.col("ts").asc_nulls_last(),
+    max_ts_so_far = (
+        Window.partitionBy("product_id", "store_id")
+        .orderBy(F.col("seq").asc_nulls_last())
+        .rowsBetween(Window.unboundedPreceding, -1)
     )
-    max_ts_so_far = Window.partitionBy("product_id", "store_id").orderBy(
-        F.col("seq").asc_nulls_last()
-    ).rowsBetween(Window.unboundedPreceding, -1)
 
     with_ts_check = dedup_key_seq_df.withColumn(
         "prev_max_ts", F.max("ts").over(max_ts_so_far)
@@ -335,37 +205,22 @@ def clean_and_order_cdc_events(
     )
 
     quarantine_df = (
-        conflict_rows_df.drop("payload_sig")
-        .unionByName(ts_regressed_df.drop("payload_sig"))
-        .dropDuplicates(["product_id", "store_id", "op", "seq", "ts", "quantity_on_hand"])
-        .select(
-            "product_id",
-            "store_id",
-            "op",
-            "seq",
-            "ts",
-            "quantity_on_hand",
-        )
+        cast_error_df.unionByName(conflict_rows_df)
+        .unionByName(ts_regressed_df)
+        .dropDuplicates(contract_cols)
+        .select(*contract_cols)
     )
 
     ordered_df = (
         with_ts_check.filter(~F.col("ts_regressed"))
+        .drop("prev_max_ts", "ts_regressed")
         .orderBy(
             F.col("product_id").asc_nulls_last(),
             F.col("store_id").asc_nulls_last(),
             F.col("seq").asc_nulls_last(),
             F.col("ts").asc_nulls_last(),
         )
-        
-        .drop("_order_win", "prev_max_ts", "ts_regressed", "payload_sig")
-        .select(
-            "product_id",
-            "store_id",
-            "op",
-            "seq",
-            "ts",
-            "quantity_on_hand",
-        )
+        .select(*contract_cols)
     )
 
     return ordered_df, quarantine_df
@@ -422,7 +277,10 @@ def compare_with_ground_truth(
         actual_df.withColumn("product_id", F.col("product_id").cast("string"))
         .withColumn("store_id", F.col("store_id").cast("string"))
         .withColumn("actual_qty", F.col("quantity_on_hand").cast(QTY_TYPE))
-        .withColumn("actual_deleted", F.coalesce(F.col("is_deleted").cast(BooleanType()), F.lit(False)))
+        .withColumn(
+            "actual_deleted",
+            F.coalesce(F.col("is_deleted").cast(BooleanType()), F.lit(False)),
+        )
         .withColumn("actual_last_seq", F.col("last_seq").cast(LongType()))
     )
 
@@ -430,7 +288,10 @@ def compare_with_ground_truth(
         expected_df.withColumn("product_id", F.col("product_id").cast("string"))
         .withColumn("store_id", F.col("store_id").cast("string"))
         .withColumn("expected_qty", F.col("quantity_on_hand").cast(QTY_TYPE))
-        .withColumn("expected_deleted", F.coalesce(F.col("is_deleted").cast(BooleanType()), F.lit(False)))
+        .withColumn(
+            "expected_deleted",
+            F.coalesce(F.col("is_deleted").cast(BooleanType()), F.lit(False)),
+        )
         .withColumn("expected_last_seq", F.col("last_seq").cast(LongType()))
     )
 
@@ -441,7 +302,10 @@ def compare_with_ground_truth(
     )
 
     qty_ok = (
-        F.when(F.col("actual_qty").isNull() & F.col("expected_qty").isNull(), F.lit(True))
+        F.when(
+            F.col("actual_qty").isNull() & F.col("expected_qty").isNull(),
+            F.lit(True),
+        )
         .when(
             F.col("actual_qty").isNotNull()
             & F.col("expected_qty").isNotNull()
@@ -452,13 +316,10 @@ def compare_with_ground_truth(
     )
 
     deleted_ok = F.col("actual_deleted") == F.col("expected_deleted")
-    seq_ok = (
-        F.when(
-            F.col("actual_last_seq").isNull() & F.col("expected_last_seq").isNull(),
-            F.lit(True),
-        )
-        .otherwise(F.col("actual_last_seq") == F.col("expected_last_seq"))
-    )
+    seq_ok = F.when(
+        F.col("actual_last_seq").isNull() & F.col("expected_last_seq").isNull(),
+        F.lit(True),
+    ).otherwise(F.col("actual_last_seq") == F.col("expected_last_seq"))
 
     return joined.select(
         "product_id",
