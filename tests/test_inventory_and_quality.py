@@ -1,4 +1,17 @@
+from datetime import datetime
+from decimal import Decimal
+
+import pytest
+from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
+from pyspark.sql.types import (
+    BooleanType,
+    DecimalType,
+    LongType,
+    StringType,
+    StructField,
+    StructType,
+)
 
 from src.quality.data_quality import (
     find_duplicates_by_cols,
@@ -16,8 +29,30 @@ from src.streaming.inventory_stream import (
 )
 
 
+@pytest.fixture(scope="module")
+def spark():
+    session = get_spark_session("TestCdcMissingScenarios")
+    try:
+        yield session
+    finally:
+        stop_spark_session(session)
+
+
+def _cdc_schema() -> StructType:
+    return StructType(
+        [
+            StructField("product_id", StringType(), True),
+            StructField("store_id", StringType(), True),
+            StructField("op", StringType(), True),
+            StructField("seq", LongType(), True),
+            StructField("ts", StringType(), True),
+            StructField("quantity_on_hand", DecimalType(18, 3), True),
+        ]
+    )
+
+
 def test_inventory_pipeline_and_quality():
-    spark = get_spark_session("TestInventoryAndQuality")
+    spark_session = get_spark_session("TestInventoryAndQuality")
     try:
         events_data = [
             # seq 1: insert p1 in s1
@@ -34,7 +69,7 @@ def test_inventory_pipeline_and_quality():
             ("p2", "s1", "D", "5", "2026-10-01T10:10:00Z", 5.0),
         ]
         columns = ["product_id", "store_id", "op", "seq", "ts", "quantity_on_hand"]
-        events_df = spark.createDataFrame(events_data, columns)
+        events_df = spark_session.createDataFrame(events_data, columns)
 
         ordered_df, quarantine_df = clean_and_order_cdc_events(events_df)
 
@@ -57,7 +92,7 @@ def test_inventory_pipeline_and_quality():
         truth_schema = (
             "product_id string, store_id string, quantity_on_hand double, is_deleted boolean"
         )
-        truth_df = spark.createDataFrame(
+        truth_df = spark_session.createDataFrame(
             [
                 ("p1", "s1", 15.0, False),
                 ("p2", "s1", None, True),
@@ -68,21 +103,21 @@ def test_inventory_pipeline_and_quality():
         cmp_df = compare_with_ground_truth(inv_df, truth_df)
         assert cmp_df.filter("is_match = false").count() == 0
 
-        curated_df = spark.createDataFrame(
+        curated_df = spark_session.createDataFrame(
             [("r1", "p1", 15.0), ("r2", "p2", None)],
             ["record_id", "product_id", "qty"],
         )
-        manifest_df = spark.createDataFrame([("r2", "deleted_item")], ["record_id", "issue"])
+        manifest_df = spark_session.createDataFrame([("r2", "deleted_item")], ["record_id", "issue"])
 
         checks = run_quality_checks(curated_df, manifest_df, id_col="record_id")
         assert checks["duplicates"].count() == 0
         assert checks["manifest_matches"].count() == 1
     finally:
-        stop_spark_session(spark)
+        stop_spark_session(spark_session)
 
 
 def test_quality_phone_normalization_shared_phones_and_manifest():
-    spark = get_spark_session("TestQualityHelpers")
+    spark_session = get_spark_session("TestQualityHelpers")
     try:
         customers_data = [
             ("c1", "  Sara   Ali ", "+20 (100) 111-2233"),
@@ -90,7 +125,7 @@ def test_quality_phone_normalization_shared_phones_and_manifest():
             ("c3", "Mona Hassan", "+20-100-111-2233"),
             ("c4", "Nour Adel", "0122 333 4455"),
         ]
-        customers_df = spark.createDataFrame(
+        customers_df = spark_session.createDataFrame(
             customers_data, ["customer_id", "full_name", "phone_number"]
         )
 
@@ -120,24 +155,23 @@ def test_quality_phone_normalization_shared_phones_and_manifest():
             ("m2", "inventory_count_gap"),
             ("m3", "duplicate_phone_format"),
         ]
-        manifest_df = spark.createDataFrame(manifest_data, ["record_id", "issue"])
+        manifest_df = spark_session.createDataFrame(manifest_data, ["record_id", "issue"])
         summary_df = summarize_manifest_issues(manifest_df, issue_col="issue")
         summary_map = {row["issue"]: row["count"] for row in summary_df.collect()}
         assert summary_map["inventory_count_gap"] == 2
         assert summary_map["duplicate_phone_format"] == 1
     finally:
-        stop_spark_session(spark)
+        stop_spark_session(spark_session)
 
 
-
-def test_cdc_missing_scenarios_and_last_seq_ground_truth(spark):
+def test_cdc_missing_scenarios_and_last_seq_ground_truth(spark: SparkSession):
     rows = [
-        ("P_A", "S1", "I", 1, datetime(2026, 10, 1, 9, 0, 0), Decimal("100.000")),
-        ("P_B", "S1", "I", 1, datetime(2026, 10, 1, 9, 5, 0), Decimal("50.000")),
-        ("P_C", "S1", "D", 50, datetime(2026, 10, 1, 10, 0, 0), None),
-        ("P_C", "S1", "U", 45, datetime(2026, 10, 1, 9, 30, 0), Decimal("25.000")),
-        ("P_D", "S1", "D", 50, datetime(2026, 10, 1, 10, 0, 0), None),
-        ("P_D", "S1", "I", 60, datetime(2026, 10, 1, 10, 15, 0), Decimal("75.000")),
+        ("P_A", "S1", "I", 1, datetime(2026, 10, 1, 9, 0, 0).isoformat(), Decimal("100.000")),
+        ("P_B", "S1", "I", 1, datetime(2026, 10, 1, 9, 5, 0).isoformat(), Decimal("50.000")),
+        ("P_C", "S1", "D", 50, datetime(2026, 10, 1, 10, 0, 0).isoformat(), None),
+        ("P_C", "S1", "U", 45, datetime(2026, 10, 1, 9, 30, 0).isoformat(), Decimal("25.000")),
+        ("P_D", "S1", "D", 50, datetime(2026, 10, 1, 10, 0, 0).isoformat(), None),
+        ("P_D", "S1", "I", 60, datetime(2026, 10, 1, 10, 15, 0).isoformat(), Decimal("75.000")),
     ]
 
     raw_df = spark.createDataFrame(rows, schema=_cdc_schema())
@@ -149,7 +183,7 @@ def test_cdc_missing_scenarios_and_last_seq_ground_truth(spark):
         for r in current_df.collect()
     }
 
-assert state[("P_A", "S1")]["last_seq"] == 1
+    assert state[("P_A", "S1")]["last_seq"] == 1
     assert state[("P_A", "S1")]["quantity_on_hand"] == Decimal("100.000")
     assert state[("P_B", "S1")]["last_seq"] == 1
     assert state[("P_B", "S1")]["quantity_on_hand"] == Decimal("50.000")
@@ -161,13 +195,15 @@ assert state[("P_A", "S1")]["last_seq"] == 1
     assert state[("P_D", "S1")]["quantity_on_hand"] == Decimal("75.000")
     assert state[("P_D", "S1")]["last_seq"] == 60
 
-    gt_schema = StructType([
-        StructField("product_id", StringType(), True),
-        StructField("store_id", StringType(), True),
-        StructField("quantity_on_hand", DecimalType(18, 3), True),
-        StructField("is_deleted", BooleanType(), True),
-        StructField("last_seq", LongType(), True),
-    ])
+    gt_schema = StructType(
+        [
+            StructField("product_id", StringType(), True),
+            StructField("store_id", StringType(), True),
+            StructField("quantity_on_hand", DecimalType(18, 3), True),
+            StructField("is_deleted", BooleanType(), True),
+            StructField("last_seq", LongType(), True),
+        ]
+    )
 
     mismatched_gt = spark.createDataFrame(
         [
