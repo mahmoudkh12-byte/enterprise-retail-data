@@ -1,22 +1,42 @@
 version: 2
 
 sources:
-    - name: erp
-    database: enterprise_retail
+    - name: erp_master
+    database: raw
     schema: raw_erp
     tables:
-            - name: erp_inventory
             - name: products
+            - name: stores
+            - name: customers
+
+    - name: erp_cdc
+    database: raw
+    schema: raw_erp
+    tables:
+            - name: inventory_cdc_change_record
 
     - name: pos
-    database: enterprise_retail
+    database: raw
     schema: raw_pos
     tables:
-            - name: pos_daily
+            - name: pos_transactions
+            - name: pos_transaction_lines
 
-    - name: online
-    database: enterprise_retail
+    - name: online_events
+    database: raw
     schema: raw_online
     tables:
-            - name: online_orders
-            - name: clickstream_events
+            - name: clickstream_event
+            - name: online_order_lifecycle_event
+
+    - name: fx_api
+    database: raw
+    schema: raw_api
+    tables:
+            - name: fx_rates
+
+    - name: weather_api
+    database: raw
+    schema: raw_api
+    tables:
+            - name: weather_observations
