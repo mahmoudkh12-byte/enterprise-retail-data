@@ -356,7 +356,7 @@ def clean_and_order_cdc_events(
             F.col("seq").asc_nulls_last(),
             F.col("ts").asc_nulls_last(),
         )
-        .withColumn("_order_win", key_seq_order)
+        
         .drop("_order_win", "prev_max_ts", "ts_regressed", "payload_sig")
         .select(
             "product_id",
