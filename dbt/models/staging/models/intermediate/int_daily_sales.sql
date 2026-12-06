@@ -7,22 +7,20 @@ with pos as (
         revenue
     from {{ ref('stg_pos_daily') }}
 ),
-
 online as (
     select
         cast(order_date as date) as date,
+        NULL as store_id,
         sku,
         quantity as units_sold,
         amount as revenue
     from {{ ref('stg_online_orders') }}
 ),
-
 combined as (
     select * from pos
     union all
     select * from online
 )
-
 select
     date,
     sku,
