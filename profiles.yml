@@ -1,0 +1,7 @@
+grocery_dbt:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: grocery.duckdb
+      threads: 4
