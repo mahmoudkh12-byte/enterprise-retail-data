@@ -1,16 +1,46 @@
-
 version: 2
 
 models:
-    - name: mart_daily_sales
+    - name: fct_daily_sales
     columns:
             - name: sale_date
         tests:
                     - not_null
+            - name: branch_id
+        tests:
+                    - not_null
 
-    - name: mart_product_sales
+    - name: fct_product_sales
     columns:
             - name: product_id
+        tests:
+                    - not_null
+                    - unique
+
+    - name: fct_inventory_status
+    columns:
+            - name: product_id
+        tests:
+                    - not_null
+                    - unique
+
+    - name: dim_product
+    columns:
+            - name: product_id
+        tests:
+                    - not_null
+                    - unique
+
+    - name: dim_date
+    columns:
+            - name: date_key
+        tests:
+                    - not_null
+                    - unique
+
+    - name: dim_branch
+    columns:
+            - name: branch_id
         tests:
                     - not_null
                     - unique
