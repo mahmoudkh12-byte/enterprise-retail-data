@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import json
 from datetime import date, timedelta
+from decimal import Decimal
 from email.message import Message
 from pathlib import Path
 from urllib.error import HTTPError
@@ -42,69 +43,8 @@ class FakeResponse:
 
 
 def make_contract():
-    """Create a minimal valid contract for API ingestion tests."""
-
-    cities = [
-        {
-            "city": f"Test City {index}",
-            "latitude": 25.0 + index,
-            "longitude": 30.0 + index,
-        }
-        for index in range(10)
-    ]
-
-    return {
-        "contract": {
-            "version": "0.5.0",
-            "status": "approved",
-        },
-        "dataset_profile": {
-            "phase_1": {
-                "window_start_date": "2026-09-01",
-                "window_end_exclusive": "2026-11-30",
-            }
-        },
-        "raw_landing_paths": {
-            "paths": {
-                "api": {
-                    "historical_window": {
-                        "start_date": "2026-09-01",
-                        "end_date_exclusive": "2026-11-30",
-                    },
-                    "fx_rates": {
-                        "normalized_file": (
-                            "raw/api/exchange_rates.csv"
-                        ),
-                        "raw_response_path": (
-                            "raw/api/fx_rates/"
-                            "start_date=<date>/"
-                            "end_date_exclusive=<date>/"
-                            "retrieved_at_utc=<timestamp>/"
-                            "response.json"
-                        ),
-                    },
-                    "weather_observations": {
-                        "normalized_file": (
-                            "raw/api/weather_daily.csv"
-                        ),
-                        "raw_response_path": (
-                            "raw/api/weather_observations/"
-                            "city=<city>/"
-                            "start_date=<date>/"
-                            "end_date_exclusive=<date>/"
-                            "retrieved_at_utc=<timestamp>/"
-                            "response.json"
-                        ),
-                    },
-                }
-            }
-        },
-        "reference_entities": {
-            "city_coordinates": {
-                "rows": cities,
-            }
-        },
-    }
+    """Load the approved repository contract used by production ingestion."""
+    return api_pull.load_contract()
 
 
 def make_weather_payload():
@@ -499,6 +439,277 @@ def test_fetch_weather_10_cities_90_days_900_rows(
     )
 
     assert len(raw_files) == 10
+
+
+
+# ============================================================
+# Contract validation, boundaries, malformed/empty responses
+# ============================================================
+
+def test_fx_rows_are_validated_against_contract_schema():
+    contract = make_contract()
+    rows = api_pull.normalize_fx_records(
+        [
+            {
+                "date": "2026-09-01",
+                "base": "EGP",
+                "quote": "USD",
+                "rate": 0.0201,
+            }
+        ],
+        RETRIEVED_AT,
+    )
+
+    api_pull.validate_contract_rows(
+        contract,
+        "fx_rates",
+        rows,
+        START_DATE,
+        END_DATE_EXCLUSIVE,
+    )
+
+    assert set(rows[0]) == set(api_pull.FX_COLUMNS)
+
+
+def test_weather_rows_are_validated_against_contract_schema():
+    contract = make_contract()
+    cities = api_pull.get_city_coordinates(contract)
+    rows = api_pull.normalize_weather_payload(
+        payload=make_weather_payload(),
+        city=cities[0]["city"],
+        latitude=cities[0]["latitude"],
+        longitude=cities[0]["longitude"],
+        start=START_DATE,
+        end_exclusive=END_DATE_EXCLUSIVE,
+        retrieved_at=RETRIEVED_AT,
+    )
+
+    api_pull.validate_contract_rows(
+        contract,
+        "weather_observations",
+        rows,
+        START_DATE,
+        END_DATE_EXCLUSIVE,
+    )
+
+    assert set(rows[0]) == set(api_pull.WEATHER_COLUMNS)
+
+
+def test_fx_rejects_end_exclusive_date_before_normalized_write(
+    tmp_path,
+    monkeypatch,
+):
+    contract = make_contract()
+    payload = [
+        {
+            "date": "2026-11-30",
+            "base": "EGP",
+            "quote": "USD",
+            "rate": 0.0201,
+        }
+    ]
+
+    monkeypatch.setattr(api_pull, "utc_timestamp", lambda: RETRIEVED_AT)
+    monkeypatch.setattr(api_pull, "path_timestamp", lambda: "20261206T000000000000Z")
+    monkeypatch.setattr(
+        api_pull,
+        "urlopen",
+        lambda *args, **kwargs: FakeResponse(json.dumps(payload).encode("utf-8")),
+    )
+
+    with pytest.raises(ValueError, match="outside"):
+        api_pull.fetch_fx(contract, tmp_path)
+
+    assert not (tmp_path / "raw" / "api" / "exchange_rates.csv").exists()
+
+
+def test_empty_fx_response_writes_header_only_csv(
+    tmp_path,
+    monkeypatch,
+):
+    contract = make_contract()
+    monkeypatch.setattr(api_pull, "utc_timestamp", lambda: RETRIEVED_AT)
+    monkeypatch.setattr(api_pull, "path_timestamp", lambda: "20261206T000000000000Z")
+    monkeypatch.setattr(
+        api_pull,
+        "urlopen",
+        lambda *args, **kwargs: FakeResponse(b"[]"),
+    )
+
+    output_path = api_pull.fetch_fx(contract, tmp_path)
+    columns, rows = read_csv(output_path)
+
+    assert columns == api_pull.FX_COLUMNS
+    assert rows == []
+
+
+def test_malformed_fx_response_shows_offending_row_and_does_not_write_csv(
+    tmp_path,
+    monkeypatch,
+):
+    contract = make_contract()
+    malformed_row = {
+        "date": "2026-09-01",
+        "base": "EGP",
+        "quote": "USD",
+        "rate": "not-a-number",
+    }
+    monkeypatch.setattr(api_pull, "utc_timestamp", lambda: RETRIEVED_AT)
+    monkeypatch.setattr(api_pull, "path_timestamp", lambda: "20261206T000000000000Z")
+    monkeypatch.setattr(
+        api_pull,
+        "urlopen",
+        lambda *args, **kwargs: FakeResponse(
+            json.dumps([malformed_row]).encode("utf-8")
+        ),
+    )
+
+    with pytest.raises(ValueError, match="Invalid Frankfurter record") as error:
+        api_pull.fetch_fx(contract, tmp_path)
+
+    assert repr(malformed_row) in str(error.value)
+    assert not (tmp_path / "raw" / "api" / "exchange_rates.csv").exists()
+
+
+def test_empty_and_malformed_weather_responses_fail_loudly():
+    empty_payload = {
+        "daily": {
+            "time": [],
+            "temperature_2m_mean": [],
+            "temperature_2m_max": [],
+            "temperature_2m_min": [],
+            "precipitation_sum": [],
+            "weather_code": [],
+        }
+    }
+
+    with pytest.raises(ValueError, match="dates do not match"):
+        api_pull.normalize_weather_payload(
+            empty_payload,
+            "Test City",
+            Decimal("25.0"),
+            Decimal("30.0"),
+            START_DATE,
+            END_DATE_EXCLUSIVE,
+            RETRIEVED_AT,
+        )
+
+    with pytest.raises(ValueError, match="missing daily fields"):
+        api_pull.normalize_weather_payload(
+            {"daily": {}},
+            "Test City",
+            Decimal("25.0"),
+            Decimal("30.0"),
+            START_DATE,
+            END_DATE_EXCLUSIVE,
+            RETRIEVED_AT,
+        )
+
+
+def test_running_full_pull_twice_replaces_normalized_snapshots_without_duplicates(
+    tmp_path,
+    monkeypatch,
+):
+    fx_payload = [
+        {
+            "date": "2026-09-01",
+            "base": "EGP",
+            "quote": "USD",
+            "rate": 0.0201,
+        },
+        {
+            "date": "2026-09-02",
+            "base": "EGP",
+            "quote": "USD",
+            "rate": 0.0202,
+        },
+    ]
+    weather_bytes = json.dumps(make_weather_payload()).encode("utf-8")
+    fx_bytes = json.dumps(fx_payload).encode("utf-8")
+    timestamp_counter = iter(
+        f"20261206T000000{index:06d}Z" for index in range(100)
+    )
+
+    def mocked_urlopen(request, **kwargs):
+        if "base=EGP" in request.full_url:
+            return FakeResponse(fx_bytes)
+        return FakeResponse(weather_bytes)
+
+    monkeypatch.setattr(api_pull, "utc_timestamp", lambda: RETRIEVED_AT)
+    monkeypatch.setattr(
+        api_pull,
+        "path_timestamp",
+        lambda: next(timestamp_counter),
+    )
+    monkeypatch.setattr(api_pull, "urlopen", mocked_urlopen)
+
+    first_result = api_pull.run_ingestion(
+        contract_path="contracts/data_contract.yaml",
+        output_root=tmp_path,
+    )
+    second_result = api_pull.run_ingestion(
+        contract_path="contracts/data_contract.yaml",
+        output_root=tmp_path,
+    )
+
+    assert first_result == second_result
+
+    _, fx_rows = read_csv(Path(second_result["exchange_rates"]))
+    _, weather_rows = read_csv(Path(second_result["weather_daily"]))
+
+    assert len(fx_rows) == 2
+    assert len({row["rate_date"] for row in fx_rows}) == 2
+    assert len(weather_rows) == 900
+    assert len({
+        (row["observation_date"], row["city"])
+        for row in weather_rows
+    }) == 900
+
+    raw_responses = list((tmp_path / "raw" / "api").rglob("response.json"))
+    assert len(raw_responses) == 22
+
+
+def test_weather_nullable_fields_follow_contract_and_bad_values_show_row():
+    contract = make_contract()
+    cities = api_pull.get_city_coordinates(contract)
+    payload = make_weather_payload()
+    payload["daily"]["temperature_2m_mean"][0] = None
+    payload["daily"]["weather_code"][0] = None
+
+    rows = api_pull.normalize_weather_payload(
+        payload=payload,
+        city=cities[0]["city"],
+        latitude=cities[0]["latitude"],
+        longitude=cities[0]["longitude"],
+        start=START_DATE,
+        end_exclusive=END_DATE_EXCLUSIVE,
+        retrieved_at=RETRIEVED_AT,
+    )
+    api_pull.validate_contract_rows(
+        contract,
+        "weather_observations",
+        rows,
+        START_DATE,
+        END_DATE_EXCLUSIVE,
+    )
+    assert rows[0]["temperature_mean"] is None
+    assert rows[0]["weather_code"] is None
+
+    malformed_payload = make_weather_payload()
+    malformed_payload["daily"]["temperature_2m_mean"][0] = "not-a-number"
+
+    with pytest.raises(ValueError, match="Invalid Open-Meteo row") as error:
+        api_pull.normalize_weather_payload(
+            payload=malformed_payload,
+            city=cities[0]["city"],
+            latitude=cities[0]["latitude"],
+            longitude=cities[0]["longitude"],
+            start=START_DATE,
+            end_exclusive=END_DATE_EXCLUSIVE,
+            retrieved_at=RETRIEVED_AT,
+        )
+
+    assert "not-a-number" in str(error.value)
 
 
 # ============================================================

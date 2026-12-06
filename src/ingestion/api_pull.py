@@ -6,8 +6,8 @@ import csv
 import hashlib
 import json
 import logging
+import os
 import re
-import sys
 import time
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -73,7 +73,8 @@ def utc_timestamp() -> str:
 
 
 def path_timestamp() -> str:
-    return utc_now().strftime("%Y%m%dT%H%M%SZ")
+    # Microseconds prevent same-second reruns from colliding in immutable Raw.
+    return utc_now().strftime("%Y%m%dT%H%M%S%fZ")
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -122,20 +123,28 @@ def write_csv(
     rows: list[dict[str, Any]],
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = path.with_name(f".{path.name}.tmp")
 
-    with path.open(
-        "w",
-        encoding="utf-8-sig",
-        newline="",
-    ) as file:
-        writer = csv.DictWriter(
-            file,
-            fieldnames=columns,
-            extrasaction="raise",
-        )
+    try:
+        with temporary_path.open(
+            "w",
+            encoding="utf-8-sig",
+            newline="",
+        ) as file:
+            writer = csv.DictWriter(
+                file,
+                fieldnames=columns,
+                extrasaction="raise",
+            )
 
-        writer.writeheader()
-        writer.writerows(rows)
+            writer.writeheader()
+            writer.writerows(rows)
+
+        # Replace the normalized snapshot as one operation; never append reruns.
+        os.replace(temporary_path, path)
+    finally:
+        if temporary_path.exists():
+            temporary_path.unlink()
 
     logger.info("CSV saved: %s | rows=%s", path, len(rows))
 
@@ -296,6 +305,130 @@ def get_city_coordinates(
         })
 
     return normalized
+
+
+def _decimal_fits_contract(value: Any, type_name: str) -> bool:
+    match = re.fullmatch(r"DECIMAL\((\d+),(\d+)\)", type_name)
+    if not match:
+        return False
+
+    precision, scale = map(int, match.groups())
+
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        return False
+
+    if not number.is_finite():
+        return False
+
+    digits = number.as_tuple().digits
+    exponent = number.as_tuple().exponent
+    fractional_digits = max(-exponent, 0)
+    integer_digits = max(len(digits) + exponent, 0)
+
+    return (
+        fractional_digits <= scale
+        and integer_digits <= precision - scale
+        and len(digits) <= precision
+    )
+
+
+def validate_contract_rows(
+    contract: dict[str, Any],
+    entity_name: str,
+    rows: list[dict[str, Any]],
+    start: date,
+    end_exclusive: date,
+) -> None:
+    """Validate every normalized row against source_entities in the contract."""
+    try:
+        entity = contract["source_entities"][entity_name]
+        columns = entity["columns"]
+        primary_key = entity["primary_key"]
+    except (KeyError, TypeError) as exc:
+        raise ValueError(
+            f"Contract schema is missing for entity {entity_name}."
+        ) from exc
+
+    schema_by_name = {column["name"]: column for column in columns}
+    expected_columns = set(schema_by_name)
+    seen_keys = set()
+    date_column = "rate_date" if entity_name == "fx_rates" else "observation_date"
+
+    for row_number, row in enumerate(rows, start=1):
+        try:
+            if not isinstance(row, dict):
+                raise ValueError("Row must be a dictionary.")
+
+            actual_columns = set(row)
+            if actual_columns != expected_columns:
+                raise ValueError(
+                    f"Column mismatch; missing={sorted(expected_columns - actual_columns)}, "
+                    f"extra={sorted(actual_columns - expected_columns)}"
+                )
+
+            for name, column in schema_by_name.items():
+                value = row[name]
+                type_name = str(column["type"]).upper()
+
+                if value is None:
+                    if not column.get("nullable", False):
+                        raise ValueError(f"{name} cannot be null.")
+                    continue
+
+                if type_name == "STRING":
+                    if not isinstance(value, str):
+                        raise ValueError(f"{name} must be STRING.")
+                elif type_name == "DATE":
+                    if not isinstance(value, str) or parse_date(value).isoformat() != value:
+                        raise ValueError(f"{name} must be an ISO DATE string.")
+                elif type_name == "TIMESTAMP":
+                    if not isinstance(value, str):
+                        raise ValueError(f"{name} must be a TIMESTAMP string.")
+                    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                    if column.get("timezone") == "UTC" and parsed.utcoffset() != timedelta(0):
+                        raise ValueError(f"{name} must use UTC.")
+                elif type_name.startswith("DECIMAL("):
+                    if not _decimal_fits_contract(value, type_name):
+                        raise ValueError(f"{name} does not fit {type_name}.")
+                elif type_name == "INT":
+                    if isinstance(value, bool) or not isinstance(value, int):
+                        raise ValueError(f"{name} must be INT.")
+                else:
+                    raise ValueError(f"Unsupported contract type {type_name} for {name}.")
+
+                allowed_values = column.get("allowed_values")
+                if allowed_values is not None and value not in allowed_values:
+                    raise ValueError(
+                        f"{name} value {value!r} is not in {allowed_values!r}."
+                    )
+
+                constraint = column.get("constraint")
+                if constraint:
+                    number = Decimal(str(value))
+                    if constraint == "> 0" and not number > 0:
+                        raise ValueError(f"{name} must be > 0.")
+                    if constraint == ">= 0" and not number >= 0:
+                        raise ValueError(f"{name} must be >= 0.")
+
+            row_date = parse_date(row[date_column])
+            if not start <= row_date < end_exclusive:
+                raise ValueError(
+                    f"{date_column} {row_date} is outside "
+                    f"[{start}, {end_exclusive})."
+                )
+
+            key = tuple(row[name] for name in primary_key)
+            if key in seen_keys:
+                raise ValueError(f"Duplicate primary key: {key!r}.")
+            seen_keys.add(key)
+
+        except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+            raise ValueError(
+                f"Contract validation failed for {entity_name} row {row_number}: "
+                f"{row!r}. Reason: {exc}"
+            ) from exc
 
 
 # ============================================================
@@ -491,19 +624,21 @@ def normalize_fx_records(
             quote = str(record["quote"]).upper()
             rate = Decimal(str(record["rate"]))
 
-        except (KeyError, ValueError, InvalidOperation) as exc:
+        except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
             raise ValueError(
                 f"Invalid Frankfurter record: {record}"
             ) from exc
 
         if base != "EGP" or quote != "USD":
             raise ValueError(
+                f"Invalid Frankfurter record: {record!r}. "
                 f"Unexpected currency pair: {base}/{quote}"
             )
 
         if not rate.is_finite() or rate <= 0:
             raise ValueError(
-                f"Invalid exchange rate: {rate}"
+                f"Invalid Frankfurter record: {record!r}. "
+                f"Exchange rate must be finite and > 0."
             )
 
         key = (
@@ -514,6 +649,7 @@ def normalize_fx_records(
 
         if key in seen_keys:
             raise ValueError(
+                f"Invalid Frankfurter record: {record!r}. "
                 f"Duplicate FX key: {key}"
             )
 
@@ -578,6 +714,13 @@ def fetch_fx(
     rows = normalize_fx_records(
         payload,
         retrieved_at,
+    )
+    validate_contract_rows(
+        contract,
+        "fx_rates",
+        rows,
+        start,
+        end_exclusive,
     )
 
     normalized_path = (
@@ -666,46 +809,92 @@ def normalize_weather_payload(
 
     for index, observation_date in enumerate(dates):
 
-        values = [
-            mean_values[index],
-            max_values[index],
-            min_values[index],
-            rainfall_values[index],
-            weather_codes[index],
+        mean_value = mean_values[index]
+        max_value = max_values[index]
+        min_value = min_values[index]
+        rainfall_value = rainfall_values[index]
+        weather_code_value = weather_codes[index]
+
+        try:
+            mean_temp = Decimal(str(mean_value)) if mean_value is not None else None
+            max_temp = Decimal(str(max_value)) if max_value is not None else None
+            min_temp = Decimal(str(min_value)) if min_value is not None else None
+            rainfall = Decimal(str(rainfall_value)) if rainfall_value is not None else None
+        except (InvalidOperation, ValueError, TypeError) as exc:
+            offending_row = {
+                "observation_date": observation_date,
+                "city": city,
+                "temperature_mean": mean_value,
+                "temperature_max": max_value,
+                "temperature_min": min_value,
+                "rainfall": rainfall_value,
+                "weather_code": weather_code_value,
+            }
+            raise ValueError(
+                f"Invalid Open-Meteo row: {offending_row!r}"
+            ) from exc
+
+        offending_row = {
+            "observation_date": observation_date,
+            "city": city,
+            "latitude": decimal_string(latitude),
+            "longitude": decimal_string(longitude),
+            "temperature_mean": mean_value,
+            "temperature_max": max_value,
+            "temperature_min": min_value,
+            "rainfall": rainfall_value,
+            "weather_code": weather_code_value,
+        }
+
+        numeric_values = [
+            value for value in (mean_temp, max_temp, min_temp, rainfall)
+            if value is not None
         ]
-
-        if any(value is None for value in values):
+        if any(not value.is_finite() for value in numeric_values):
             raise ValueError(
-                f"Null weather value for {city} "
-                f"on {observation_date}."
+                f"Invalid Open-Meteo row: {offending_row!r}. "
+                "Numeric values must be finite."
             )
 
-        mean_temp = Decimal(str(mean_values[index]))
-        max_temp = Decimal(str(max_values[index]))
-        min_temp = Decimal(str(min_values[index]))
-        rainfall = Decimal(str(rainfall_values[index]))
-
-        if rainfall < 0:
+        if rainfall is not None and rainfall < 0:
             raise ValueError(
-                f"Negative rainfall for {city} on {observation_date}."
+                f"Invalid Open-Meteo row: {offending_row!r}. "
+                "Rainfall cannot be negative."
             )
 
-        if min_temp > mean_temp or mean_temp > max_temp:
-            raise ValueError(
-                f"Invalid temperature relationship for {city} "
-                f"on {observation_date}."
+        if all(value is not None for value in (min_temp, mean_temp, max_temp)):
+            if min_temp > mean_temp or mean_temp > max_temp:
+                raise ValueError(
+                    f"Invalid Open-Meteo row: {offending_row!r}. "
+                    "Minimum, mean, and maximum temperatures are inconsistent."
+                )
+
+        try:
+            if isinstance(weather_code_value, bool):
+                raise ValueError("Boolean is not a weather code.")
+            if isinstance(weather_code_value, float) and not weather_code_value.is_integer():
+                raise ValueError("Fractional value is not a weather code.")
+            weather_code = (
+                int(weather_code_value)
+                if weather_code_value is not None
+                else None
             )
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Invalid Open-Meteo row: {offending_row!r}. "
+                "Weather code must be an integer."
+            ) from exc
 
         rows.append({
             "observation_date": observation_date,
             "city": city,
             "latitude": decimal_string(latitude),
             "longitude": decimal_string(longitude),
-            "temperature_mean": decimal_string(mean_temp),
-            "temperature_max": decimal_string(max_temp),
-            "temperature_min": decimal_string(min_temp),
-            "rainfall": decimal_string(rainfall),
-            "weather_code": int(weather_codes[index]),
+            "temperature_mean": decimal_string(mean_temp) if mean_temp is not None else None,
+            "temperature_max": decimal_string(max_temp) if max_temp is not None else None,
+            "temperature_min": decimal_string(min_temp) if min_temp is not None else None,
+            "rainfall": decimal_string(rainfall) if rainfall is not None else None,
+            "weather_code": weather_code,
             "source_name": WEATHER_SOURCE_NAME,
             "retrieved_at": retrieved_at,
         })
@@ -810,6 +999,14 @@ def fetch_weather(
         raise ValueError(
             "Duplicate weather primary keys detected."
         )
+
+    validate_contract_rows(
+        contract,
+        "weather_observations",
+        all_rows,
+        start,
+        end_exclusive,
+    )
 
     normalized_path = (
         output_root / config["normalized_file"]
