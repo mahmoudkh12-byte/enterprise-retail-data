@@ -871,6 +871,10 @@ def normalize_weather_payload(
                 )
 
         try:
+            if isinstance(weather_code_value, bool):
+                raise ValueError("Boolean is not a weather code.")
+            if isinstance(weather_code_value, float) and not weather_code_value.is_integer():
+                raise ValueError("Fractional value is not a weather code.")
             weather_code = (
                 int(weather_code_value)
                 if weather_code_value is not None
