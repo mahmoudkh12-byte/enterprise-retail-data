@@ -78,6 +78,26 @@ def test_pos_file_ingestion_metadata_is_contract_defined():
     names = {column["name"] for column in entity["columns"]}
     assert {"source_file_name", "checksum", "ingestion_batch_id", "ingested_at_utc"} <= names
 
+def test_api_historical_window_matches_phase_one_contract():
+    contract = load_contract()
+    api = contract["raw_landing_paths"]["paths"]["api"]
+
+    assert api["historical_window"]["start_date"] == "2026-09-01"
+    assert api["historical_window"]["end_date_exclusive"] == "2026-11-30"
+
+
+def test_api_normalized_and_raw_response_paths_are_contract_defined():
+    contract = load_contract()
+    api = contract["raw_landing_paths"]["paths"]["api"]
+
+    fx = api["fx_rates"]
+    weather = api["weather_observations"]
+
+    assert fx["normalized_file"] == "raw/api/exchange_rates.csv"
+    assert fx["raw_response_path"].startswith("raw/api/fx_rates/")
+
+    assert weather["normalized_file"] == "raw/api/weather_daily.csv"
+    assert weather["raw_response_path"].startswith("raw/api/weather_observations/")
 
 def test_purchase_requires_non_empty_product_id():
     validator = jsonschema.Draft202012Validator(load_clickstream_schema())

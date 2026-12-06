@@ -205,7 +205,18 @@ raw_landing_paths:
       files:
         - problems_manifest.csv
         - generation_summary.json
+    api:
+      historical_window:
+        start_date: "2026-09-01"
+        end_date_exclusive: "2026-11-30"
 
+      fx_rates:
+        normalized_file: "raw/api/exchange_rates.csv"
+        raw_response_path: "raw/api/fx_rates/start_date=<date>/end_date_exclusive=<date>/retrieved_at_utc=<timestamp>/response.json"
+
+      weather_observations:
+        normalized_file: "raw/api/weather_daily.csv"
+        raw_response_path: "raw/api/weather_observations/city=<city>/start_date=<date>/end_date_exclusive=<date>/retrieved_at_utc=<timestamp>/response.json"
 source_entities:
   products:
     source: erp_master
