@@ -205,16 +205,21 @@ def test_cdc_missing_scenarios_and_last_seq_ground_truth(spark: SparkSession):
         ]
     )
 
-    mismatched_gt = spark.createDataFrame(
+mismatched_gt = spark.createDataFrame(
         [
             ("P_B", "S1", Decimal("50.000"), False, 999),
         ],
         schema=gt_schema,
     )
+
     actual_b = current_df.filter(F.col("product_id") == "P_B").select(
-        "product_id", "store_id", "quantity_on_hand", "is_deleted", "last_seq"
+        "product_id",
+        "store_id",
+        "quantity_on_hand",
+        "is_deleted",
+        "last_seq",
     )
 
-comparison = compare_with_ground_truth(actual_b, mismatched_gt)
+    comparison = compare_with_ground_truth(actual_b, mismatched_gt)
 
-assert comparison.first()["is_match"] is False
+    assert comparison.first()["is_match"] is False
