@@ -323,7 +323,8 @@ def _decimal_fits_contract(value: Any, type_name: str) -> bool:
     if not number.is_finite():
         return False
 
-    sign, digits, exponent = number.as_tuple()
+    digits = number.as_tuple().digits
+    exponent = number.as_tuple().exponent
     fractional_digits = max(-exponent, 0)
     integer_digits = max(len(digits) + exponent, 0)
 
@@ -631,12 +632,14 @@ def normalize_fx_records(
 
         if base != "EGP" or quote != "USD":
             raise ValueError(
+                f"Invalid Frankfurter record: {record!r}. "
                 f"Unexpected currency pair: {base}/{quote}"
             )
 
         if not rate.is_finite() or rate <= 0:
             raise ValueError(
-                f"Invalid exchange rate: {rate}"
+                f"Invalid Frankfurter record: {record!r}. "
+                f"Exchange rate must be finite and > 0."
             )
 
         key = (
@@ -647,6 +650,7 @@ def normalize_fx_records(
 
         if key in seen_keys:
             raise ValueError(
+                f"Invalid Frankfurter record: {record!r}. "
                 f"Duplicate FX key: {key}"
             )
 
@@ -831,16 +835,39 @@ def normalize_weather_payload(
                 f"Invalid Open-Meteo row: {offending_row!r}"
             ) from exc
 
+        offending_row = {
+            "observation_date": observation_date,
+            "city": city,
+            "latitude": decimal_string(latitude),
+            "longitude": decimal_string(longitude),
+            "temperature_mean": mean_value,
+            "temperature_max": max_value,
+            "temperature_min": min_value,
+            "rainfall": rainfall_value,
+            "weather_code": weather_code_value,
+        }
+
+        numeric_values = [
+            value for value in (mean_temp, max_temp, min_temp, rainfall)
+            if value is not None
+        ]
+        if any(not value.is_finite() for value in numeric_values):
+            raise ValueError(
+                f"Invalid Open-Meteo row: {offending_row!r}. "
+                "Numeric values must be finite."
+            )
+
         if rainfall is not None and rainfall < 0:
             raise ValueError(
-                f"Negative rainfall for {city} on {observation_date}."
+                f"Invalid Open-Meteo row: {offending_row!r}. "
+                "Rainfall cannot be negative."
             )
 
         if all(value is not None for value in (min_temp, mean_temp, max_temp)):
             if min_temp > mean_temp or mean_temp > max_temp:
                 raise ValueError(
-                    f"Invalid temperature relationship for {city} "
-                    f"on {observation_date}."
+                    f"Invalid Open-Meteo row: {offending_row!r}. "
+                    "Minimum, mean, and maximum temperatures are inconsistent."
                 )
 
         try:
@@ -851,8 +878,8 @@ def normalize_weather_payload(
             )
         except (TypeError, ValueError) as exc:
             raise ValueError(
-                f"Invalid weather code for {city} on {observation_date}: "
-                f"{weather_code_value!r}"
+                f"Invalid Open-Meteo row: {offending_row!r}. "
+                "Weather code must be an integer."
             ) from exc
 
         rows.append({
