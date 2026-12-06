@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import re
-import sys
 import time
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
