@@ -610,7 +610,6 @@ def test_running_full_pull_twice_replaces_normalized_snapshots_without_duplicate
     tmp_path,
     monkeypatch,
 ):
-    contract = make_contract()
     fx_payload = [
         {
             "date": "2026-09-01",
