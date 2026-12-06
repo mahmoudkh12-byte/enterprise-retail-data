@@ -83,7 +83,8 @@ def clean_and_order_cdc_events(
     casted_df = _cast_contract_events(events_df)
 
     invalid_cast_cond = (
-        F.col("product_id").isNull()
+        F.col("op").isNull()
+        | F.col("product_id").isNull()
         | (F.col("product_id") == "")
         | F.col("store_id").isNull()
         | (F.col("store_id") == "")

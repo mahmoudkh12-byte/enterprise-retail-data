@@ -90,12 +90,13 @@ def test_inventory_pipeline_and_quality():
         assert inv_rows["p2"]["quantity_on_hand"] is None
 
         truth_schema = (
-            "product_id string, store_id string, quantity_on_hand double, is_deleted boolean"
+            "product_id string, store_id string, quantity_on_hand double, "
+            "is_deleted boolean, last_seq long"
         )
         truth_df = spark_session.createDataFrame(
             [
-                ("p1", "s1", 15.0, False),
-                ("p2", "s1", None, True),
+                ("p1", "s1", 15.0, False, 2),
+                ("p2", "s1", None, True, 5),
             ],
             schema=truth_schema,
         )
@@ -205,20 +206,20 @@ def test_cdc_missing_scenarios_and_last_seq_ground_truth(spark: SparkSession):
         ]
     )
 
-mismatched_gt = spark.createDataFrame(
+    mismatched_gt = spark.createDataFrame(
         [
             ("P_B", "S1", Decimal("50.000"), False, 999),
         ],
         schema=gt_schema,
     )
-actual_b = current_df.filter(F.col("product_id") == "P_B").select(
+    actual_b = current_df.filter(F.col("product_id") == "P_B").select(
         "product_id",
         "store_id",
         "quantity_on_hand",
         "is_deleted",
         "last_seq",
-)
-comparison = compare_with_ground_truth(
+    )
+    comparison = compare_with_ground_truth(
         actual_b,
         mismatched_gt
     )
