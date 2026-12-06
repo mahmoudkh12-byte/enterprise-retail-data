@@ -25,8 +25,8 @@ class SchemaDefinitionTests(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            dict((name, (kind, nullable)) for name, kind, nullable in
-                 CONTRACT_SCHEMA_SPECS["inventory_cdc_change_record"])["quantity_on_hand"],
+            {name: (kind, nullable) for name, kind, nullable in
+             CONTRACT_SCHEMA_SPECS["inventory_cdc_change_record"]}["quantity_on_hand"],
             ("decimal(18,3)", True),
         )
         self.assertEqual(
