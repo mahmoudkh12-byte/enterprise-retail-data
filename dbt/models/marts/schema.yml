@@ -1,0 +1,14 @@
+version: 2
+
+models:
+    - name: mart_daily_sales
+    columns:
+            - name: sale_date
+        tests:
+                    - not_null
+    - name: mart_product_sales
+    columns:
+            - name: product_id
+        tests:
+                    - not_null
+                    - unique
