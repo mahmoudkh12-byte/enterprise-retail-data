@@ -1,0 +1,16 @@
+version: 2
+models:
+  - name: stg_pos_daily
+    columns:
+      - name: sale_date
+        tests: [not_null]
+      - name: sku
+        tests: [not_null]
+  - name: stg_products
+    columns:
+      - name: sku
+        tests: [unique, not_null]
+  - name: stg_erp_inventory
+    columns:
+      - name: sku
+        tests: [not_null]
