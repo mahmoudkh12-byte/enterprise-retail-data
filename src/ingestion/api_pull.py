@@ -812,10 +812,24 @@ def normalize_weather_payload(
         rainfall_value = rainfall_values[index]
         weather_code_value = weather_codes[index]
 
-        mean_temp = Decimal(str(mean_value)) if mean_value is not None else None
-        max_temp = Decimal(str(max_value)) if max_value is not None else None
-        min_temp = Decimal(str(min_value)) if min_value is not None else None
-        rainfall = Decimal(str(rainfall_value)) if rainfall_value is not None else None
+        try:
+            mean_temp = Decimal(str(mean_value)) if mean_value is not None else None
+            max_temp = Decimal(str(max_value)) if max_value is not None else None
+            min_temp = Decimal(str(min_value)) if min_value is not None else None
+            rainfall = Decimal(str(rainfall_value)) if rainfall_value is not None else None
+        except (InvalidOperation, ValueError, TypeError) as exc:
+            offending_row = {
+                "observation_date": observation_date,
+                "city": city,
+                "temperature_mean": mean_value,
+                "temperature_max": max_value,
+                "temperature_min": min_value,
+                "rainfall": rainfall_value,
+                "weather_code": weather_code_value,
+            }
+            raise ValueError(
+                f"Invalid Open-Meteo row: {offending_row!r}"
+            ) from exc
 
         if rainfall is not None and rainfall < 0:
             raise ValueError(
