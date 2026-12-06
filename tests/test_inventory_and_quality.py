@@ -211,8 +211,7 @@ mismatched_gt = spark.createDataFrame(
         ],
         schema=gt_schema,
     )
-
-    actual_b = current_df.filter(F.col("product_id") == "P_B").select(
+actual_b = current_df.filter(F.col("product_id") == "P_B").select(
         "product_id",
         "store_id",
         "quantity_on_hand",
