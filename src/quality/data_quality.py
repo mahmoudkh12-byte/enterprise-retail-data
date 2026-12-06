@@ -34,6 +34,59 @@ def load_curated_and_manifest(
     return curated_df, manifest_df
 
 
+def evaluate_inventory_quality_gate(
+    inventory_df: DataFrame,
+    quarantine_df: DataFrame | None = None,
+    allow_negative_qty: bool = False,
+) -> dict:
+    """Evaluate contract and inventory quality rules without requiring record_id."""
+    violations: list[str] = []
+
+    required_cols = {"product_id", "store_id"}
+    missing_cols = required_cols - set(inventory_df.columns)
+    if missing_cols:
+        violations.append(f"missing_required_columns:{sorted(missing_cols)}")
+        return {
+            "passed": False,
+            "violations": violations,
+            "null_key_count": -1,
+            "negative_qty_count": 0,
+            "quarantine_count": quarantine_df.count() if quarantine_df is not None else 0,
+        }
+
+    null_key_count = inventory_df.filter(
+        F.col("product_id").isNull()
+        | (F.trim(F.col("product_id").cast("string")) == "")
+        | F.col("store_id").isNull()
+        | (F.trim(F.col("store_id").cast("string")) == "")
+    ).count()
+    if null_key_count > 0:
+        violations.append("null_or_empty_composite_key")
+
+    negative_qty_count = 0
+    if "quantity_on_hand" in inventory_df.columns and not allow_negative_qty:
+        active_df = (
+            inventory_df.filter(~F.col("is_deleted"))
+            if "is_deleted" in inventory_df.columns
+            else inventory_df
+        )
+        negative_qty_count = active_df.filter(
+            F.col("quantity_on_hand").isNotNull() & (F.col("quantity_on_hand") < 0)
+        ).count()
+        if negative_qty_count > 0:
+            violations.append("negative_quantity_on_hand")
+
+    quarantine_count = quarantine_df.count() if quarantine_df is not None else 0
+
+    return {
+        "passed": len(violations) == 0,
+        "violations": violations,
+        "null_key_count": null_key_count,
+        "negative_qty_count": negative_qty_count,
+        "quarantine_count": quarantine_count,
+    }
+
+
 def run_quality_checks(
     curated_df: DataFrame,
     manifest_df: DataFrame,
