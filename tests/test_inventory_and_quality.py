@@ -223,4 +223,4 @@ def test_cdc_missing_scenarios_and_last_seq_ground_truth(spark: SparkSession):
         actual_b,
         mismatched_gt
     )
-assert comparison.first()["is_match"] is False
+    assert comparison.first()["is_match"] is False
