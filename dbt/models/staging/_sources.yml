@@ -1,0 +1,22 @@
+version: 2
+
+sources:
+    - name: erp
+    database: enterprise_retail
+    schema: raw_erp
+    tables:
+            - name: erp_inventory
+            - name: products
+
+    - name: pos
+    database: enterprise_retail
+    schema: raw_pos
+    tables:
+            - name: pos_daily
+
+    - name: online
+    database: enterprise_retail
+    schema: raw_online
+    tables:
+            - name: online_orders
+            - name: clickstream_events
