@@ -603,7 +603,7 @@ source_policies:
     phase_1_usage: reference_table_only
     sales_usage: none
     pending: "Eman owns the real API smoke test as part of ingestion implementation; it is not a blocker for contract approval. FX rates are retained as a Phase 1 reference table and are not used in sales calculations."
-    validation: "Contract-driven row validation and mocked API tests passed for schema conformance, date boundaries, malformed and empty responses, retry, and idempotent reruns. The live Frankfurter provider smoke test has not been run. FX rates remain a Phase 1 reference table and are not used in sales calculations."
+    validation: "Contract-driven row validation and mocked API tests passed for schema conformance, date boundaries, malformed and empty responses, retry, and idempotent reruns. The live Frankfurter V2 endpoint was exercised successfully in a manual local run outside CI. The automated smoke test inside CI has not been run and remains owned by Eman. FX rates remain a Phase 1 reference table and are not used in sales calculations."
 
   weather_observations:
     status: schema_defined_api_smoke_test_pending
@@ -614,7 +614,7 @@ source_policies:
     retrieved_at_timezone: UTC
     forecast_usage: out_of_scope
     pending: "Eman owns the historical API smoke test as part of ingestion implementation; it is not a blocker for contract approval."
-    validation: "Contract-driven row validation and mocked API tests passed for schema conformance, date boundaries, malformed and empty responses, retry, nullable weather fields, and idempotent reruns. The live Open-Meteo Historical API smoke test has not been run."
+    validation: "Contract-driven row validation and mocked API tests passed for schema conformance, date boundaries, malformed and empty responses, retry, nullable weather fields, and idempotent reruns. The live Open-Meteo Historical endpoint was exercised successfully in a manual local run outside CI. The automated smoke test inside CI has not been run and remains owned by Eman."
 
 reference_entities:
   city_coordinates:
