@@ -50,70 +50,16 @@ def read_inventory_cdc_stream(
     return reader.load(source_path)
 
 
-def _cast_and_flag_contract_events(df: DataFrame) -> DataFrame:
-    """
-    Cast incoming events to contract types and flag rows with invalid casts
-    instead of silently letting bad values become null in valid rows.
-    """
-    raw_product = F.trim(F.col("product_id").cast("string"))
-    raw_store = F.trim(F.col("store_id").cast("string"))
-    raw_op = F.upper(F.trim(F.col("op").cast("string")))
-    raw_seq_str = F.trim(F.col("seq").cast("string"))
-    raw_ts_str = F.trim(F.col("ts").cast("string"))
-    raw_qty_str = F.trim(F.col("quantity_on_hand").cast("string"))
-
-    cast_seq = raw_seq_str.cast(LongType())
-    cast_ts = F.to_timestamp(F.col("ts"))
-    cast_qty = raw_qty_str.cast(QTY_TYPE)
-
-    invalid_seq = (
-        raw_seq_str.isNotNull()
-        & (raw_seq_str != "")
-        & (F.lower(raw_seq_str) != "null")
-        & cast_seq.isNull()
-    ) | cast_seq.isNull()
-
-    invalid_ts = (
-        raw_ts_str.isNotNull()
-        & (raw_ts_str != "")
-        & (F.lower(raw_ts_str) != "null")
-        & cast_ts.isNull()
-    )
-
-    invalid_qty = (
-        raw_qty_str.isNotNull()
-        & (raw_qty_str != "")
-        & (F.lower(raw_qty_str) != "null")
-        & cast_qty.isNull()
-    )
-
-    invalid_keys = (
-        raw_product.isNull()
-        | (raw_product == "")
-        | raw_store.isNull()
-        | (raw_store == "")
-    )
-
-    invalid_op = ~raw_op.isin("I", "U", "D")
-
-    has_cast_error = (
-        invalid_keys | invalid_op | invalid_seq | invalid_ts | invalid_qty
-    )
-
-    return (
-        df.withColumn("product_id", raw_product)
-        .withColumn("store_id", raw_store)
-        .withColumn("op", raw_op)
-        .withColumn("seq", cast_seq)
-        .withColumn("ts", cast_ts)
-        .withColumn("quantity_on_hand", cast_qty)
-        .withColumn("_has_cast_error", has_cast_error)
-    )
-
-
 def _cast_contract_events(df: DataFrame) -> DataFrame:
-    """Cast incoming raw/batch events to contract types."""
-    return _cast_and_flag_contract_events(df).drop("_has_cast_error")
+    """Cast incoming raw/batch events to contract types without dropping rows."""
+    return (
+        df.withColumn("product_id", F.trim(F.col("product_id").cast("string")))
+        .withColumn("store_id", F.trim(F.col("store_id").cast("string")))
+        .withColumn("op", F.upper(F.trim(F.col("op").cast("string"))))
+        .withColumn("seq", F.col("seq").cast(LongType()))
+        .withColumn("ts", F.to_timestamp(F.col("ts")))
+        .withColumn("quantity_on_hand", F.col("quantity_on_hand").cast(QTY_TYPE))
+    )
 
 
 def clean_and_order_cdc_events(
@@ -134,12 +80,23 @@ def clean_and_order_cdc_events(
         empty_df = events_df.sparkSession.createDataFrame([], INVENTORY_CDC_SCHEMA)
         return empty_df, empty_df
 
-    flagged_df = _cast_and_flag_contract_events(events_df)
-    cast_error_df = flagged_df.filter(F.col("_has_cast_error")).drop("_has_cast_error")
+    casted_df = _cast_contract_events(events_df)
+
+    invalid_cast_cond = (
+        F.col("product_id").isNull()
+        | (F.col("product_id") == "")
+        | F.col("store_id").isNull()
+        | (F.col("store_id") == "")
+        | (~F.col("op").isin("I", "U", "D"))
+        | F.col("seq").isNull()
+        | F.col("ts").isNull()
+        | ((F.col("op") != "D") & F.col("quantity_on_hand").isNull())
+    )
+
+    invalid_cast_df = casted_df.filter(invalid_cast_cond).select(*contract_cols)
 
     typed_df = (
-        flagged_df.filter(~F.col("_has_cast_error"))
-        .drop("_has_cast_error")
+        casted_df.filter(~invalid_cast_cond)
         .withColumn(
             "payload_sig",
             F.sha2(
@@ -205,7 +162,7 @@ def clean_and_order_cdc_events(
     )
 
     quarantine_df = (
-        cast_error_df.unionByName(conflict_rows_df)
+        invalid_cast_df.unionByName(conflict_rows_df)
         .unionByName(ts_regressed_df)
         .dropDuplicates(contract_cols)
         .select(*contract_cols)
@@ -409,6 +366,3 @@ def start_inventory_stream(
         .option("checkpointLocation", checkpoint_path)
         .start()
     )
-
-
-
