@@ -68,7 +68,8 @@ def test_quality_phone_normalization_shared_phones_and_manifest():
             customers_data, ["customer_id", "full_name", "phone_number"]
         )
 
-        # 1. توحيد الاسم ورقم التليفون
+ ---------------------------------------
+
         norm_df = normalize_phone_and_name(customers_df)
         norm_rows = {
             row["customer_id"]: (row["normalized_name"], row["normalized_phone"])
@@ -77,18 +78,19 @@ def test_quality_phone_normalization_shared_phones_and_manifest():
         assert norm_rows["c1"] == ("sara ali", "201001112233")
         assert norm_rows["c2"] == ("sara ali", "01001112233")
 
-        # 2. اكتشاف التليفونات المشتركة بين أكتر من عميل
+-------------------------------------------------------------------
+
         shared_df = find_shared_phones(customers_df, phone_col="phone_number", entity_id_col="customer_id")
         shared_phones = {row["normalized_phone"]: row["shared_count"] for row in shared_df.collect()}
         assert shared_phones.get("201001112233") == 2
         assert "01223334455" not in shared_phones
+--------------------------------------------------------------
 
-        # 3. فحص التكرارات بناءً على الاسم الموحّد
         dup_names_df = find_duplicates_by_cols(norm_df, ["normalized_name"])
         assert dup_names_df.count() == 1
         assert dup_names_df.first()["count"] == 2
 
-        # 4. تلخيص مشاكل الـ manifest حسب نوع المشكلة
+        ------------------------------------------------------
         manifest_data = [
             ("m1", "inventory_count_gap"),
             ("m2", "inventory_count_gap"),
@@ -101,4 +103,3 @@ def test_quality_phone_normalization_shared_phones_and_manifest():
         assert summary_map["duplicate_phone_format"] == 1
     finally:
         stop_spark_session(spark)
-
