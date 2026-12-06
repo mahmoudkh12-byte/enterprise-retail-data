@@ -309,7 +309,7 @@ def get_city_coordinates(
 
 
 def _decimal_fits_contract(value: Any, type_name: str) -> bool:
-    match = re.fullmatch(r"DECIMAL\\((\\d+),(\\d+)\\)", type_name)
+    match = re.fullmatch(r"DECIMAL\((\d+),(\d+)\)", type_name)
     if not match:
         return False
 
