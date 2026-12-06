@@ -1,0 +1,20 @@
+version: 2
+
+models:
+    - name: fct_daily_sales
+    description: Daily sales by product with product details
+    columns:
+            - name: date
+        description: Sale date
+            - name: sku
+        description: Product SKU
+            - name: total_revenue
+        description: Total revenue for the day
+
+    - name: fct_inventory_status
+    description: Current inventory status with reorder flag
+    columns:
+            - name: sku
+        description: Product SKU
+            - name: inventory_status
+        description: NEEDS_REORDER or OK
