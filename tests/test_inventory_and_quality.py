@@ -127,4 +127,56 @@ def test_quality_phone_normalization_shared_phones_and_manifest():
         assert summary_map["duplicate_phone_format"] == 1
     finally:
         stop_spark_session(spark)
-   
+
+
+
+def test_cdc_missing_scenarios_and_last_seq_ground_truth(spark):
+    rows = [
+        ("P_A", "S1", "I", 1, datetime(2026, 10, 1, 9, 0, 0), Decimal("100.000")),
+        ("P_B", "S1", "I", 1, datetime(2026, 10, 1, 9, 5, 0), Decimal("50.000")),
+        ("P_C", "S1", "D", 50, datetime(2026, 10, 1, 10, 0, 0), None),
+        ("P_C", "S1", "U", 45, datetime(2026, 10, 1, 9, 30, 0), Decimal("25.000")),
+        ("P_D", "S1", "D", 50, datetime(2026, 10, 1, 10, 0, 0), None),
+        ("P_D", "S1", "I", 60, datetime(2026, 10, 1, 10, 15, 0), Decimal("75.000")),
+    ]
+
+    raw_df = spark.createDataFrame(rows, schema=_cdc_schema())
+    clean_df, _quarantine_df = clean_and_order_cdc_events(raw_df)
+    current_df = compute_current_inventory(clean_df)
+
+    state = {
+        (r["product_id"], r["store_id"]): r.asDict()
+        for r in current_df.collect()
+    }
+
+assert state[("P_A", "S1")]["last_seq"] == 1
+    assert state[("P_A", "S1")]["quantity_on_hand"] == Decimal("100.000")
+    assert state[("P_B", "S1")]["last_seq"] == 1
+    assert state[("P_B", "S1")]["quantity_on_hand"] == Decimal("50.000")
+
+    assert state[("P_C", "S1")]["is_deleted"] is True
+    assert state[("P_C", "S1")]["last_seq"] == 50
+
+    assert state[("P_D", "S1")]["is_deleted"] is False
+    assert state[("P_D", "S1")]["quantity_on_hand"] == Decimal("75.000")
+    assert state[("P_D", "S1")]["last_seq"] == 60
+
+    gt_schema = StructType([
+        StructField("product_id", StringType(), True),
+        StructField("store_id", StringType(), True),
+        StructField("quantity_on_hand", DecimalType(18, 3), True),
+        StructField("is_deleted", BooleanType(), True),
+        StructField("last_seq", LongType(), True),
+    ])
+
+    mismatched_gt = spark.createDataFrame(
+        [
+            ("P_B", "S1", Decimal("50.000"), False, 999),
+        ],
+        schema=gt_schema,
+    )
+    actual_b = current_df.filter(F.col("product_id") == "P_B").select(
+        "product_id", "store_id", "quantity_on_hand", "is_deleted", "last_seq"
+    )
+    comparison = compare_with_ground_truth(actual_b, mismatched_gt)
+    assert comparison["is_match"] is False
