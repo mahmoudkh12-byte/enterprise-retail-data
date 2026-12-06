@@ -222,5 +222,4 @@ comparison = compare_with_ground_truth(
         actual_b,
         mismatched_gt
     )
-
-    assert comparison.first()["is_match"] is False
+assert comparison.first()["is_match"] is False
