@@ -1,0 +1,16 @@
+version: 2
+
+sources:
+    - name: retail_raw
+    description: Raw data loaded from ingestion
+    database: retail_db
+    schema: raw
+    tables:
+            - name: raw_products
+        description: Raw products table
+            - name: raw_erp_inventory
+        description: Raw ERP inventory
+            - name: raw_pos_daily
+        description: Raw POS daily sales
+            - name: raw_online_orders
+        description: Raw online orders
