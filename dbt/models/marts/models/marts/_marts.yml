@@ -2,19 +2,35 @@ version: 2
 
 models:
     - name: fct_daily_sales
-    description: Daily sales by product with product details
+    description: Daily sales by product, from completed POS lines and delivered online items
     columns:
-            - name: date
-        description: Sale date
+            - name: sale_date
+        description: Sale date in Africa/Cairo timezone
+            - name: product_id
+        description: Product key from products.product_id
             - name: sku
         description: Product SKU
-            - name: total_revenue
-        description: Total revenue for the day
+            - name: total_amount
+        description: Sum of line_total for the day
+            - name: total_cost
+        description: Sum of quantity * unit_cost
+            - name: profit
+        description: TotalAmount - TotalCost
 
-    - name: fct_inventory_status
-    description: Current inventory status with reorder flag
+    - name: fct_inventory_snapshot
+    description: Inventory snapshot per snapshot_date, product and store
     columns:
-            - name: sku
-        description: Product SKU
-            - name: inventory_status
-        description: NEEDS_REORDER or OK
+            - name: snapshot_date
+        description: Snapshot date, Sunday weekly snapshot
+            - name: product_id
+        description: Product key from products.product_id
+            - name: store_id
+        description: Store key from stores.store_id
+            - name: quantity_on_hand
+        description: Current quantity on hand, never summed across snapshot_date
+            - name: quantity_reserved
+        description: Synthetic reserved quantity, must be >= 0
+            - name: reorder_level
+        description: Synthetic reorder threshold per product
+            - name: unit_cost
+        description: Unit cost from products.unit_cost at snapshot time
