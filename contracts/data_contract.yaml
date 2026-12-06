@@ -16,6 +16,16 @@ contract:
     identifiers: STRING
     decimal_money_precision: "DECIMAL(12,2)"
     nullable_fields_must_be_explicit: true
+    naming_rules:
+      general: snake_case for every physical table, column, schema and file
+      logical_names: PascalCase for the logical star schema names (FactSales, DimProduct)
+      keys: every key ends with _id
+      dates: _date for a calendar date, _datetime for a timestamp, _ts for a source or CDC timestamp
+      booleans: is_ prefix (is_active, is_deleted)
+      money: unit_price, unit_cost, line_total, discount_amount
+      dbt_models: stg_ for staging, int_ for intermediate, fct_ / dim_ for marts
+      reserved_words: never use a reserved word as a column name, use sale_date or business_date not date
+      branch_vs_store: the raw POS path partitions by branch_id, store_id is the canonical name in all entities
 
 dataset_profile:
   phase_1:
