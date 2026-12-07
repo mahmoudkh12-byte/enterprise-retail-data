@@ -2,24 +2,27 @@
 
 from __future__ import annotations
 
+import importlib
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from src.ingestion.quarantine import partition_valid_and_quarantined
-try:
-    from src.ingestion.schemas import (
-import importlib
-for _mod in ("src.ingestion.schemas", "ingestion.schemas"):
+
+_SCHEMAS = None
+for _mod_name in ("src.ingestion.schemas", "ingestion.schemas"):
     try:
-        _s = importlib.import_module(_mod)
+        _SCHEMAS = importlib.import_module(_mod_name)
         break
     except ModuleNotFoundError:
-        _s = None
-if _s is None: raise ModuleNotFoundError("schemas module not found")
-CONTRACT_SCHEMA_SPECS = _s.CONTRACT_SCHEMA_SPECS
-PROBLEMS_MANIFEST_FIELDS = _s.PROBLEMS_MANIFEST_FIELDS
-RAW_POS_DAILY_FIELDS = _s.RAW_POS_DAILY_FIELDS
+        _SCHEMAS = None
+
+if _SCHEMAS is None:
+    raise ModuleNotFoundError("Could not import schemas module")
+
+CONTRACT_SCHEMA_SPECS = _SCHEMAS.CONTRACT_SCHEMA_SPECS
+PROBLEMS_MANIFEST_FIELDS = _SCHEMAS.PROBLEMS_MANIFEST_FIELDS
+RAW_POS_DAILY_FIELDS = _SCHEMAS.RAW_POS_DAILY_FIELDS
 
 
 def _entity_fields(entity: str) -> tuple[tuple[str, str, bool], ...]:
