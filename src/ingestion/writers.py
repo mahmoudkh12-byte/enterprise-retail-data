@@ -28,7 +28,9 @@ def write_curated_records(
     root = Path(output_root)
     out_file = root / "curated" / entity / "records.jsonl"
     lines = [json.dumps(row, ensure_ascii=False, default=str) for row in rows]
-    payload = ("\n".join(lines) + "\n") if lines else ""
+    payload = ("
+".join(lines) + "
+") if lines else ""
     _atomic_write_text(out_file, payload)
     return out_file
 
@@ -48,6 +50,8 @@ def write_quarantine_records(
         json.dumps(rec, ensure_ascii=False, default=str)
         for rec in quarantined_rows
     ]
-    payload = ("\n".join(lines) + "\n") if lines else ""
+    payload = ("
+".join(lines) + "
+") if lines else ""
     _atomic_write_text(out_file, payload)
     return out_file
