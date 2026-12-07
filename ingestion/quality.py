@@ -7,7 +7,11 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from ingestion.quarantine import partition_valid_and_quarantined
-from ingestion.schemas import CONTRACT_SCHEMA_SPECS, PROBLEMS_MANIFEST_FIELDS, RAW_POS_DAILY_FIELDS
+from ingestion.schemas import (
+    CONTRACT_SCHEMA_SPECS,
+    PROBLEMS_MANIFEST_FIELDS,
+    RAW_POS_DAILY_FIELDS,
+)
 
 
 def _entity_fields(entity: str) -> tuple[tuple[str, str, bool], ...]:
@@ -49,7 +53,7 @@ def _is_valid_date(value: Any) -> bool:
 
 
 def validate_record(row: dict[str, Any], entity: str) -> str | None:
-    """Return None if `row` passes quality checks for `entity`, else a reason string."""
+    """Return None if row passes quality checks, else a reason string."""
     if not isinstance(row, dict):
         return "invalid_record_type"
 
@@ -59,12 +63,10 @@ def validate_record(row: dict[str, Any], entity: str) -> str | None:
 
     fields = _entity_fields(entity)
 
-    # 1. Required (non-nullable) fields must not be missing/blank
     for col_name, _col_type, nullable in fields:
         if not nullable and _is_blank(row.get(col_name)):
             return f"missing_required_{col_name}"
 
-    # 2. Numeric & business-rule sanity checks
     non_negative_cols = (
         "unit_price",
         "unit_cost",
@@ -80,8 +82,13 @@ def validate_record(row: dict[str, Any], entity: str) -> str | None:
             if num < 0:
                 return f"negative_{col_name}"
 
-    # 3. Date consistency checks
-    for date_col in ("opening_date", "date_of_birth", "registration_date", "business_date"):
+    date_cols = (
+        "opening_date",
+        "date_of_birth",
+        "registration_date",
+        "business_date",
+    )
+    for date_col in date_cols:
         if date_col in row and not _is_blank(row.get(date_col)):
             if not _is_valid_date(row.get(date_col)):
                 return f"invalid_date_{date_col}"
@@ -100,7 +107,7 @@ def check_quality_rows(
     rows: list[dict[str, Any]],
     entity: str,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Partition `rows` into valid rows and quarantined rows for `entity`."""
+    """Partition rows into valid rows and quarantined rows for entity."""
     return partition_valid_and_quarantined(
         rows=rows,
         validator_fn=lambda r: validate_record(r, entity),

@@ -1,4 +1,4 @@
-"""Quarantine helpers for separating invalid or conflicting records without deletion."""
+"""Quarantine helpers for separating invalid rows without deletion."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ def add_quarantine_record(
     reason: str,
     entity: str | None = None,
 ) -> None:
-    """Append a rejected/conflicting row with its reason instead of deleting it."""
+    """Append a rejected or conflicting row with its reason."""
     record: dict[str, Any] = {
         "row": dict(row),
         "reason": reason,
@@ -26,11 +26,7 @@ def partition_valid_and_quarantined(
     validator_fn,
     entity: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Split rows into valid rows and quarantined rows with explicit failure reasons.
-
-    `validator_fn(row)` should return `None` when valid, or a non-empty reason
-    string when invalid.
-    """
+    """Split rows into valid and quarantined rows with reasons."""
     valid_rows: list[dict[str, Any]] = []
     quarantined_rows: list[dict[str, Any]] = []
 

@@ -1,4 +1,4 @@
-"""End-to-end sample/raw ingestion runner for quality, dedup, quarantine, and curated outputs."""
+"""Sample ingestion runner for quality, dedup, quarantine, and curated."""
 
 from __future__ import annotations
 
@@ -31,18 +31,21 @@ def run_sample_pipeline(
     sample_root: str | Path = "data/sample",
     output_root: str | Path = "local_data/phase1",
 ) -> dict[str, Any]:
-    """Run quality checks, customer deduplication, quarantine isolation, and curated writes."""
+    """Run quality checks, customer dedup, quarantine, and curated writes."""
     src = Path(sample_root)
     out = Path(output_root)
     all_quarantined: list[dict[str, Any]] = []
     summary: dict[str, Any] = {}
 
-    # 1. Customers (quality + deduplication + quarantine)
     customers_file = src / "erp" / "customers.csv"
     if customers_file.exists():
         raw_customers = _load_csv_rows(customers_file)
-        valid_cust, q_cust_quality = check_quality_rows(raw_customers, "customers")
-        clean_customers, q_cust_dedup, dedup_stats = deduplicate_customers(valid_cust)
+        valid_cust, q_cust_quality = check_quality_rows(
+            raw_customers, "customers"
+        )
+        clean_customers, q_cust_dedup, dedup_stats = deduplicate_customers(
+            valid_cust
+        )
         entity_q = q_cust_quality + q_cust_dedup
         all_quarantined.extend(entity_q)
         write_curated_records(out, "customers", clean_customers)
@@ -54,7 +57,6 @@ def run_sample_pipeline(
             **dedup_stats,
         }
 
-    # 2. Products & Stores (quality + quarantine + curated)
     for entity in ("products", "stores"):
         entity_file = src / "erp" / f"{entity}.csv"
         if entity_file.exists():
@@ -69,7 +71,6 @@ def run_sample_pipeline(
                 "quarantined": len(q_rows),
             }
 
-    # 3. POS daily sample rows (quality + quarantine + curated)
     pos_file = src / "pos" / "pos_transactions.csv"
     if pos_file.exists():
         pos_rows = _load_csv_rows(pos_file)

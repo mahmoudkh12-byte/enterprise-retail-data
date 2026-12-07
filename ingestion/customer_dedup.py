@@ -18,19 +18,16 @@ def _normalize_row_signature(row: dict[str, Any]) -> str:
         k: (v.strip().lower() if isinstance(v, str) else v)
         for k, v in row.items()
     }
-    return json.dumps(cleaned, sort_keys=True, separators=(",", ":"), default=str)
+    return json.dumps(
+        cleaned, sort_keys=True, separators=(",", ":"), default=str
+    )
 
 
 def deduplicate_customers(
     rows: list[dict[str, Any]],
     key_field: str = "customer_id",
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, int]]:
-    """Deduplicate customer rows by `key_field` and quarantine conflicting payloads.
-
-    Exact/normalized duplicate rows with identical content keep one valid record.
-    Records with missing key or conflicting payloads for the same key are sent
-    to `quarantine` rather than silently dropped.
-    """
+    """Deduplicate customer rows by key_field and quarantine conflicts."""
     quarantined: list[dict[str, Any]] = []
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
