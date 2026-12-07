@@ -1,0 +1,39 @@
+version: 2
+
+seeds:
+  - name: city_coordinates
+    description: Approved static city reference from the data contract (reference_entities.city_coordinates). Source of DimStore region.
+    config:
+      column_types:
+        country: string
+        city: string
+        latitude: "decimal(9,6)"
+        longitude: "decimal(9,6)"
+        region: string
+        timezone: string
+    columns:
+      - name: city
+        tests:
+          - not_null
+          - unique
+      - name: region
+        tests:
+          - not_null
+
+  - name: dates
+    description: >
+      Every calendar day in the Phase 1 observation window, with month name,
+      day name and weekend flag. Source of dim_date, so no adapter-specific date
+      function is needed.
+    config:
+      column_types:
+        date_day: date
+        month_name: string
+        day_name: string
+        is_weekend: boolean
+        week_of_year: integer
+    columns:
+      - name: date_day
+        tests:
+          - not_null
+          - unique

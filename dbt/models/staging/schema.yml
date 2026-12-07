@@ -1,0 +1,222 @@
+version: 2
+
+models:
+  - name: stg_products
+    description: ERP product master, contract column names.
+    columns:
+      - name: product_id
+        tests: [not_null, unique]
+      - name: sku
+        tests: [not_null, unique]
+      - name: product_name
+        tests: [not_null]
+      - name: category
+        tests: [not_null]
+      - name: unit_price
+        tests: [not_null]
+      - name: unit_cost
+        tests: [not_null]
+      - name: currency_code
+        tests:
+          - accepted_values:
+              values: ['EGP']
+      - name: is_active
+        tests: [not_null]
+
+  - name: stg_stores
+    description: ERP stores (20 physical outlets). store_id is the canonical name.
+    columns:
+      - name: store_id
+        tests: [not_null, unique]
+      - name: store_code
+        tests: [not_null, unique]
+      - name: store_type
+        tests:
+          - accepted_values:
+              values: ['Physical']
+      - name: country
+        tests: [not_null]
+      - name: city
+        tests: [not_null]
+
+  - name: stg_customers
+    description: ERP customers, PII masked upstream.
+    columns:
+      - name: customer_id
+        tests: [not_null, unique]
+      - name: customer_code
+        tests: [not_null, unique]
+
+  - name: stg_inventory_cdc
+    description: Inventory CDC change records (I, U, D) keyed by product_id, store_id, seq.
+    tests:
+      - unique_combo:
+          combination_of_columns: [product_id, store_id, seq]
+    columns:
+      - name: product_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_products')
+              field: product_id
+      - name: store_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_stores')
+              field: store_id
+      - name: op
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['I', 'U', 'D']
+      - name: seq
+        tests: [not_null]
+      - name: ts
+        tests: [not_null]
+
+  - name: stg_pos_transactions
+    description: POS transaction headers.
+    columns:
+      - name: transaction_id
+        tests: [not_null, unique]
+      - name: store_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_stores')
+              field: store_id
+      - name: customer_id
+        description: Null means an anonymous sale.
+        tests:
+          - relationships:
+              to: ref('stg_customers')
+              field: customer_id
+      - name: transaction_datetime
+        tests: [not_null]
+      - name: transaction_status
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['completed', 'cancelled']
+
+  - name: stg_pos_transaction_lines
+    description: POS transaction lines.
+    columns:
+      - name: transaction_line_id
+        tests: [not_null, unique]
+      - name: transaction_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_pos_transactions')
+              field: transaction_id
+      - name: product_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_products')
+              field: product_id
+      - name: quantity
+        tests: [not_null]
+      - name: line_total
+        tests: [not_null]
+
+  - name: stg_online_orders
+    description: Stream-derived online orders.
+    columns:
+      - name: order_id
+        tests: [not_null, unique]
+      - name: customer_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_customers')
+              field: customer_id
+      - name: order_status
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled']
+      - name: sales_channel
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['Website', 'Mobile App']
+
+  - name: stg_online_order_items
+    description: Online order items.
+    columns:
+      - name: order_item_id
+        tests: [not_null, unique]
+      - name: order_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_online_orders')
+              field: order_id
+      - name: product_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_products')
+              field: product_id
+      - name: line_total
+        tests: [not_null]
+
+  - name: stg_fx_rates
+    description: Frankfurter FX rates, 1 EGP = exchange_rate USD. Reference only.
+    tests:
+      - unique_combo:
+          combination_of_columns: [rate_date, base_currency_code, target_currency_code]
+    columns:
+      - name: rate_date
+        tests: [not_null]
+      - name: base_currency_code
+        tests:
+          - accepted_values:
+              values: ['EGP']
+      - name: target_currency_code
+        tests:
+          - accepted_values:
+              values: ['USD']
+      - name: exchange_rate
+        tests: [not_null]
+
+  - name: stg_weather_observations
+    description: Open-Meteo daily historical observations per city.
+    tests:
+      - unique_combo:
+          combination_of_columns: [observation_date, city]
+    columns:
+      - name: observation_date
+        tests: [not_null]
+      - name: city
+        tests:
+          - not_null
+          - relationships:
+              to: ref('city_coordinates')
+              field: city
+
+  - name: stg_inventory_snapshot
+    description: Weekly Gold inventory snapshot from Spark.
+    tests:
+      - unique_combo:
+          combination_of_columns: [snapshot_date, product_id, store_id]
+    columns:
+      - name: snapshot_date
+        tests: [not_null]
+      - name: product_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_products')
+              field: product_id
+      - name: store_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_stores')
+              field: store_id
+      - name: quantity_on_hand
+        tests: [not_null]

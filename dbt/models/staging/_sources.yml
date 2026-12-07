@@ -1,32 +1,45 @@
 version: 2
 
+# Raw/Silver tables written by the lakehouse (Delta on Spark), named exactly as in
+# contracts/data_contract.yaml. Schemas are configurable through vars.
 sources:
-    - name: pos
-    database: raw
-    schema: raw_pos
+  - name: erp_master
+    description: ERP master data (batch).
+    schema: "{{ var('source_schema_erp', 'silver') }}"
     tables:
-            - name: pos_daily
-        description: Raw POS daily files partitioned by branch and business_date
+      - name: products
+      - name: stores
+      - name: customers
 
-    - name: erp
-    database: raw
-    schema: raw_erp
+  - name: erp_cdc
+    description: ERP inventory change data capture.
+    schema: "{{ var('source_schema_erp', 'silver') }}"
     tables:
-            - name: inventory
-        description: Raw ERP inventory files
+      - name: inventory_cdc_change_record
 
-    - name: ecommerce
-    database: raw
-    schema: raw_ecommerce
+  - name: pos
+    description: POS daily batch files, loaded.
+    schema: "{{ var('source_schema_pos', 'silver') }}"
     tables:
-            - name: online_orders
-        description: Raw online orders
-            - name: online_order_items
-        description: Raw online order items
+      - name: pos_transactions
+      - name: pos_transaction_lines
 
-    - name: product
-    database: raw
-    schema: raw_product
+  - name: online
+    description: Stream-derived online orders and items.
+    schema: "{{ var('source_schema_online', 'silver') }}"
     tables:
-            - name: products
-        description: Raw products master data
+      - name: online_orders
+      - name: online_order_items
+
+  - name: api
+    description: External API reference data (Frankfurter FX, Open-Meteo historical weather).
+    schema: "{{ var('source_schema_api', 'silver') }}"
+    tables:
+      - name: fx_rates
+      - name: weather_observations
+
+  - name: gold
+    description: Gold inventory snapshot built by Spark (contract derived_tables.fact_inventory_snapshot).
+    schema: "{{ var('source_schema_gold', 'gold') }}"
+    tables:
+      - name: fact_inventory_snapshot

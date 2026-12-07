@@ -1,0 +1,39 @@
+name: 'enterprise_retail_dbt'
+version: '1.0.0'
+config-version: 2
+
+# Must match the profile name in profiles.yml
+profile: 'enterprise_retail_dbt'
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+target-path: "target"
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+# Phase 1 window and shared literals. Override per environment with --vars.
+vars:
+  observation_start_date: '2026-09-01'   # inclusive, UTC calendar date
+  observation_end_date: '2026-11-30'     # exclusive, UTC calendar date
+  reporting_timezone: 'Africa/Cairo'
+  unknown_customer_id: 'UNKNOWN'
+  online_store_id: 'ONLINE'
+  # Lakehouse schemas read by the staging layer. Change them here or with
+  # --vars '{source_schema_erp: silver_dev}' if your schemas differ.
+  source_schema_erp: silver
+  source_schema_pos: silver
+  source_schema_online: silver
+  source_schema_api: silver
+  source_schema_gold: gold
+
+models:
+  enterprise_retail_dbt:
+    staging:
+      +materialized: view
+    intermediate:
+      +materialized: view
+    marts:
+      +materialized: table
+      +file_format: delta

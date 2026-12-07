@@ -1,46 +1,129 @@
 version: 2
 
 models:
-    - name: fct_daily_sales
+  - name: dim_date
+    description: Calendar dimension for the observation window.
     columns:
-            - name: sale_date
-        tests:
-                    - not_null
-            - name: branch_id
-        tests:
-                    - not_null
+      - name: date_id
+        tests: [not_null, unique]
 
-    - name: fct_product_sales
+  - name: dim_product
+    description: Product dimension.
     columns:
-            - name: product_id
-        tests:
-                    - not_null
-                    - unique
+      - name: product_id
+        tests: [not_null, unique]
+      - name: sku
+        tests: [not_null, unique]
 
-    - name: fct_inventory_status
+  - name: dim_store
+    description: 20 physical stores with region, plus the Unknown / Online member.
     columns:
-            - name: product_id
+      - name: store_id
+        tests: [not_null, unique]
+      - name: region
+        description: Null only for the Online member.
         tests:
-                    - not_null
-                    - unique
+          - not_null:
+              config:
+                where: "store_id <> 'ONLINE'"
 
-    - name: dim_product
+  - name: dim_customer
+    description: Customer dimension with an Unknown member for anonymous POS sales.
     columns:
-            - name: product_id
-        tests:
-                    - not_null
-                    - unique
+      - name: customer_id
+        tests: [not_null, unique]
+      - name: customer_name
+        tests: [not_null]
 
-    - name: dim_date
+  - name: fct_sales
+    description: Unified sales fact, one row per sold product line.
     columns:
-            - name: date_key
+      - name: sales_line_id
+        tests: [not_null, unique]
+      - name: sale_date
+        tests: [not_null]
+      - name: store_id
         tests:
-                    - not_null
-                    - unique
+          - not_null
+          - relationships:
+              to: ref('dim_store')
+              field: store_id
+      - name: customer_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_customer')
+              field: customer_id
+      - name: product_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_product')
+              field: product_id
+      - name: line_total
+        tests: [not_null]
 
-    - name: dim_branch
+  - name: fct_daily_sales
+    description: Daily sales by store and channel with city weather.
+    tests:
+      - unique_combo:
+          combination_of_columns: [sale_date, store_id, sales_channel]
     columns:
-            - name: branch_id
+      - name: sale_date
+        tests: [not_null]
+      - name: store_id
         tests:
-                    - not_null
-                    - unique
+          - not_null
+          - relationships:
+              to: ref('dim_store')
+              field: store_id
+      - name: total_sales
+        tests: [not_null]
+
+  - name: fct_inventory_snapshot
+    description: Weekly inventory snapshot, one row per snapshot_date, product and store.
+    tests:
+      - unique_combo:
+          combination_of_columns: [snapshot_date, product_id, store_id]
+    columns:
+      - name: snapshot_date
+        tests: [not_null]
+      - name: product_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_product')
+              field: product_id
+      - name: store_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_store')
+              field: store_id
+      - name: quantity_on_hand
+        tests: [not_null]
+      - name: quantity_reserved
+        tests: [not_null]
+      - name: reorder_level
+        tests: [not_null]
+      - name: unit_cost
+        tests: [not_null]
+
+  - name: fct_inventory_current
+    description: Active current inventory per product and store (tombstones excluded).
+    tests:
+      - unique_combo:
+          combination_of_columns: [product_id, store_id]
+    columns:
+      - name: product_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_product')
+              field: product_id
+      - name: store_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_store')
+              field: store_id

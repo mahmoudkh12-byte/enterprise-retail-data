@@ -1,9 +1,29 @@
+{{ config(materialized='view') }}
+
+with source as (
+
+    select * from {{ source('pos', 'pos_transactions') }}
+
+),
+
+deduplicated as (
+
+    select
+        *,
+        row_number() over (
+            partition by transaction_id
+            order by transaction_datetime desc
+        ) as row_number_latest
+    from source
+
+)
+
 select
-    transaction_id,
-    branch_id,
-    business_date,
-    transaction_status, 
-    total_amount,
-    cast(business_date as date) as business_date_cast
-from {{ source('pos', 'pos_daily') }}
-where transaction_status = 'completed'
+    cast(transaction_id as string)              as transaction_id,
+    cast(store_id as string)                    as store_id,
+    cast(customer_id as string)                 as customer_id,
+    cast(transaction_datetime as timestamp)     as transaction_datetime,
+    lower(cast(transaction_status as string))   as transaction_status,
+    cast(payment_method as string)              as payment_method
+from deduplicated
+where row_number_latest = 1
