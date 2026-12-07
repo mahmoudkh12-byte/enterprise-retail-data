@@ -9,7 +9,10 @@ from typing import Any
 
 from src.ingestion.customer_dedup import deduplicate_customers
 from src.ingestion.quality import check_quality_rows
-from src.ingestion.writers import write_curated_records, write_quarantine_records
+from src.ingestion.writers import (
+    write_curated_records,
+    write_quarantine_records,
+)
 
 
 def _load_records_from_file(file_path: Path) -> list[dict[str, Any]]:
@@ -32,19 +35,6 @@ def _load_records_from_file(file_path: Path) -> list[dict[str, Any]]:
         if isinstance(data, dict):
             return [dict(data)]
     return []
-
-
-def _collect_source_rows(source_dir: Path) -> list[dict[str, Any]]:
-    if not source_dir.exists() or not source_dir.is_dir():
-        return []
-    rows: list[dict[str, Any]] = []
-    patterns = ("*.csv", "*.jsonl", "*.json")
-    files: list[Path] = []
-    for pat in patterns:
-        files.extend(sorted(source_dir.rglob(pat)))
-    for file_path in files:
-        rows.extend(_load_records_from_file(file_path))
-    return rows
 
 
 def _infer_entity_name(file_stem: str, fallback: str) -> str:
@@ -80,8 +70,7 @@ def run_ingestion_pipeline(
         "meta": raw_base / "meta",
     }
 
-    has_any_raw = any(p.exists() for p in sources.values())
-    if not has_any_raw and sample_base.exists():
+    if not any(p.exists() for p in sources.values()) and sample_base.exists():
         sources = {
             "erp": sample_base / "erp",
             "pos": sample_base / "pos",
@@ -97,7 +86,9 @@ def run_ingestion_pipeline(
         for pat in ("*.csv", "*.jsonl", "*.json"):
             for fpath in sorted(source_dir.rglob(pat)):
                 entity = _infer_entity_name(fpath.stem, source_name)
-                grouped.setdefault(entity, []).extend(_load_records_from_file(fpath))
+                grouped.setdefault(entity, []).extend(
+                    _load_records_from_file(fpath)
+                )
 
         source_summary: dict[str, Any] = {}
         for entity, raw_rows in grouped.items():

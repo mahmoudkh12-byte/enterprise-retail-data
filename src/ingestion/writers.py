@@ -1,4 +1,4 @@
-"""Writers for curated datasets and quarantined records in ingestion."""
+"""Writers for curated datasets and quarantined records."""
 
 from __future__ import annotations
 
@@ -27,10 +27,10 @@ def write_curated_records(
     """Write accepted records under <output_root>/curated/<entity>/."""
     root = Path(output_root)
     out_file = root / "curated" / entity / "records.jsonl"
-    lines = [json.dumps(row, ensure_ascii=False, default=str) for row in rows]
-    payload = ("
-".join(lines) + "
-") if lines else ""
+    lines = [
+        json.dumps(row, ensure_ascii=False, default=str) for row in rows
+    ]
+    payload = ("\n".join(lines) + "\n") if lines else ""
     _atomic_write_text(out_file, payload)
     return out_file
 
@@ -40,7 +40,7 @@ def write_quarantine_records(
     quarantined_rows: list[dict[str, Any]],
     entity: str | None = None,
 ) -> Path:
-    """Write quarantined records with reasons without deleting any row."""
+    """Write quarantined records with reasons without deletion."""
     root = Path(output_root)
     if entity:
         out_file = root / "quarantine" / entity / "quarantined.jsonl"
@@ -50,8 +50,6 @@ def write_quarantine_records(
         json.dumps(rec, ensure_ascii=False, default=str)
         for rec in quarantined_rows
     ]
-    payload = ("
-".join(lines) + "
-") if lines else ""
+    payload = ("\n".join(lines) + "\n") if lines else ""
     _atomic_write_text(out_file, payload)
     return out_file
