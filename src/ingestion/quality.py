@@ -7,7 +7,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from src.ingestion.quarantine import partition_valid_and_quarantined
-from src.ingestion.schemas import (
+try:
+    from src.ingestion.schemas import (
     CONTRACT_SCHEMA_SPECS,
     PROBLEMS_MANIFEST_FIELDS,
     RAW_POS_DAILY_FIELDS,
