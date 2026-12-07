@@ -1,0 +1,8 @@
+enterprise_retail_dbt:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: local_demo.duckdb
+      schema: gold
+      threads: 4
