@@ -18,7 +18,9 @@ Then run from the repository root::
         --checkpoint-path data/checkpoints/inventory_stream \
         --quarantine-path data/quarantine/inventory_cdc
 
-Press Ctrl+C to stop the query.
+Press Ctrl+C to stop the query. When the query stops, the curated table and the
+rows written to ``--quarantine-path`` are checked by the inventory quality gate
+in ``src.quality.data_quality`` and the result is printed.
 """
 
 from __future__ import annotations
@@ -26,9 +28,10 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from pyspark.sql import SparkSession
+from pyspark.sql import DataFrame, SparkSession
 
-from src.streaming.inventory_stream import start_inventory_stream
+from src.quality.data_quality import evaluate_inventory_quality_gate
+from src.streaming.inventory_stream import INVENTORY_CDC_SCHEMA, start_inventory_stream
 
 
 def build_spark_session(app_name: str = "InventoryStreaming") -> SparkSession:
@@ -86,6 +89,54 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def load_curated_table(spark: SparkSession, curated_path: str) -> DataFrame:
+    """Read the curated inventory table, as Delta when the path holds a Delta log."""
+    if (Path(curated_path) / "_delta_log").is_dir():
+        return spark.read.format("delta").load(curated_path)
+    return spark.read.format("parquet").load(curated_path)
+
+
+def load_quarantine(spark: SparkSession, quarantine_path: str) -> DataFrame:
+    """Read the quarantine rows the stream wrote, or an empty frame when none were."""
+    quarantine_dir = Path(quarantine_path)
+    has_rows = quarantine_dir.is_dir() and any(
+        path.suffix == ".parquet" for path in quarantine_dir.rglob("*.parquet")
+    )
+    if not has_rows:
+        return spark.createDataFrame([], INVENTORY_CDC_SCHEMA)
+    return spark.read.format("parquet").load(quarantine_path)
+
+
+def print_quality_result(result: dict) -> None:
+    """Print the inventory quality gate outcome in a readable form."""
+    verdict = "PASSED" if result["passed"] else "FAILED"
+    print(f"Inventory quality gate : {verdict}")
+    print(f"  violations           : {result['violations'] or 'none'}")
+    print(f"  null/empty key rows  : {result['null_key_count']}")
+    print(f"  negative qty rows    : {result['negative_qty_count']}")
+    print(f"  quarantined rows     : {result['quarantine_count']}")
+
+
+def evaluate_run_quality(
+    spark: SparkSession,
+    curated_path: str,
+    quarantine_path: str,
+) -> dict | None:
+    """Run the inventory quality gate over the curated table and the quarantine."""
+    if not Path(curated_path).is_dir():
+        print(
+            "Inventory quality gate : SKIPPED "
+            f"(no curated table at {curated_path})"
+        )
+        return None
+
+    curated_df = load_curated_table(spark, curated_path)
+    quarantine_df = load_quarantine(spark, quarantine_path)
+    result = evaluate_inventory_quality_gate(curated_df, quarantine_df)
+    print_quality_result(result)
+    return result
+
+
 def main() -> None:
     args = parse_args()
     for path in (args.target_path, args.checkpoint_path, args.quarantine_path):
@@ -118,6 +169,7 @@ def main() -> None:
     finally:
         if query.isActive:
             query.stop()
+        evaluate_run_quality(spark, args.target_path, args.quarantine_path)
         spark.stop()
 
 
