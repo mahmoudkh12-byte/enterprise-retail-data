@@ -6,7 +6,7 @@ import json
 from collections import defaultdict
 from typing import Any
 
-from ingestion.quarantine import add_quarantine_record
+from src.ingestion.quarantine import add_quarantine_record
 
 
 def _is_blank(value: Any) -> bool:

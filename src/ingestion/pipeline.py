@@ -7,9 +7,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ingestion.customer_dedup import deduplicate_customers
-from ingestion.quality import check_quality_rows
-from ingestion.writers import write_curated_records, write_quarantine_records
+from src.ingestion.customer_dedup import deduplicate_customers
+from src.ingestion.quality import check_quality_rows
+from src.ingestion.writers import write_curated_records, write_quarantine_records
 
 
 def _load_csv_rows(csv_path: Path) -> list[dict[str, Any]]:
