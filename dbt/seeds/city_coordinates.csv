@@ -1,0 +1,11 @@
+country,city,latitude,longitude,region,timezone
+Egypt,Cairo,30.0444,31.2357,Greater Cairo,Africa/Cairo
+Egypt,Giza,30.0131,31.2089,Greater Cairo,Africa/Cairo
+Egypt,Alexandria,31.2001,29.9187,Alexandria,Africa/Cairo
+Egypt,Shibin El Kom,30.5588,31.0095,Nile Delta,Africa/Cairo
+Egypt,Tanta,30.7865,31.0004,Nile Delta,Africa/Cairo
+Egypt,Mansoura,31.0409,31.3785,Nile Delta,Africa/Cairo
+Egypt,Port Said,31.2653,32.3019,Canal,Africa/Cairo
+Egypt,Suez,29.9668,32.5498,Canal,Africa/Cairo
+Egypt,Luxor,25.6872,32.6396,Upper Egypt,Africa/Cairo
+Egypt,Aswan,24.0889,32.8998,Upper Egypt,Africa/Cairo
