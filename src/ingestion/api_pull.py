@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import argparse
@@ -18,7 +17,6 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 import yaml
-
 
 # ============================================================
 # Configuration
@@ -63,6 +61,7 @@ logger = logging.getLogger("api_pull")
 # ============================================================
 # General helpers
 # ============================================================
+
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
@@ -140,7 +139,8 @@ def write_csv(
             writer.writeheader()
             writer.writerows(rows)
 
-        # Replace the normalized snapshot as one operation; never append reruns.
+        # Replace the normalized snapshot as one operation; never append
+        # reruns.
         os.replace(temporary_path, path)
     finally:
         if temporary_path.exists():
@@ -153,6 +153,7 @@ def write_csv(
 # Contract loading and validation
 # ============================================================
 
+
 def load_contract(
     contract_path: str | Path = "contracts/data_contract.yaml",
 ) -> dict[str, Any]:
@@ -160,9 +161,7 @@ def load_contract(
     contract_path = Path(contract_path)
 
     if not contract_path.exists():
-        raise FileNotFoundError(
-            f"Contract file not found: {contract_path}"
-        )
+        raise FileNotFoundError(f"Contract file not found: {contract_path}")
 
     with contract_path.open(encoding="utf-8") as file:
         contract = yaml.safe_load(file)
@@ -176,9 +175,7 @@ def load_contract(
     status = str(contract_info.get("status", "")).lower()
 
     if version != "0.5.0":
-        raise ValueError(
-            f"Expected contract version 0.5.0, found {version}"
-        )
+        raise ValueError(f"Expected contract version 0.5.0, found {version}")
 
     if status != "approved":
         raise ValueError(
@@ -196,9 +193,7 @@ def get_phase_window(
         phase = contract["dataset_profile"]["phase_1"]
 
         start = parse_date(phase["window_start_date"])
-        end_exclusive = parse_date(
-            phase["window_end_exclusive"]
-        )
+        end_exclusive = parse_date(phase["window_end_exclusive"])
 
     except (KeyError, TypeError) as exc:
         raise ValueError(
@@ -214,9 +209,7 @@ def get_phase_window(
 def get_api_paths(contract: dict[str, Any]) -> dict[str, Any]:
 
     try:
-        api_paths = contract[
-            "raw_landing_paths"
-        ]["paths"]["api"]
+        api_paths = contract["raw_landing_paths"]["paths"]["api"]
 
     except (KeyError, TypeError) as exc:
         raise ValueError(
@@ -232,9 +225,7 @@ def get_api_paths(contract: dict[str, Any]) -> dict[str, Any]:
     missing = required - set(api_paths)
 
     if missing:
-        raise ValueError(
-            f"Missing API path configuration: {sorted(missing)}"
-        )
+        raise ValueError(f"Missing API path configuration: {sorted(missing)}")
 
     return api_paths
 
@@ -264,14 +255,10 @@ def get_city_coordinates(
 ) -> list[dict[str, Any]]:
 
     try:
-        cities = contract[
-            "reference_entities"
-        ]["city_coordinates"]["rows"]
+        cities = contract["reference_entities"]["city_coordinates"]["rows"]
 
     except (KeyError, TypeError) as exc:
-        raise ValueError(
-            "Contract is missing city_coordinates.rows."
-        ) from exc
+        raise ValueError("Contract is missing city_coordinates.rows.") from exc
 
     if not isinstance(cities, list) or not cities:
         raise ValueError("City coordinates must be a non-empty list.")
@@ -298,11 +285,13 @@ def get_city_coordinates(
         if not (-180 <= longitude <= 180):
             raise ValueError(f"Invalid longitude for {name}.")
 
-        normalized.append({
-            "city": name,
-            "latitude": latitude,
-            "longitude": longitude,
-        })
+        normalized.append(
+            {
+                "city": name,
+                "latitude": latitude,
+                "longitude": longitude,
+            }
+        )
 
     return normalized
 
@@ -341,7 +330,7 @@ def validate_contract_rows(
     start: date,
     end_exclusive: date,
 ) -> None:
-    """Validate every normalized row against source_entities in the contract."""
+    """Validate normalized rows against contract entities."""
     try:
         entity = contract["source_entities"][entity_name]
         columns = entity["columns"]
@@ -354,7 +343,9 @@ def validate_contract_rows(
     schema_by_name = {column["name"]: column for column in columns}
     expected_columns = set(schema_by_name)
     seen_keys = set()
-    date_column = "rate_date" if entity_name == "fx_rates" else "observation_date"
+    date_column = (
+        "rate_date" if entity_name == "fx_rates" else "observation_date"
+    )
 
     for row_number, row in enumerate(rows, start=1):
         try:
@@ -364,7 +355,8 @@ def validate_contract_rows(
             actual_columns = set(row)
             if actual_columns != expected_columns:
                 raise ValueError(
-                    f"Column mismatch; missing={sorted(expected_columns - actual_columns)}, "
+                    f"Column mismatch; missing="
+                    f"{sorted(expected_columns - actual_columns)}, "
                     f"extra={sorted(actual_columns - expected_columns)}"
                 )
 
@@ -381,13 +373,20 @@ def validate_contract_rows(
                     if not isinstance(value, str):
                         raise ValueError(f"{name} must be STRING.")
                 elif type_name == "DATE":
-                    if not isinstance(value, str) or parse_date(value).isoformat() != value:
+                    if (
+                        not isinstance(value, str)
+                        or parse_date(value).isoformat() != value
+                    ):
                         raise ValueError(f"{name} must be an ISO DATE string.")
                 elif type_name == "TIMESTAMP":
                     if not isinstance(value, str):
                         raise ValueError(f"{name} must be a TIMESTAMP string.")
-                    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-                    if column.get("timezone") == "UTC" and parsed.utcoffset() != timedelta(0):
+                    parsed = datetime.fromisoformat(
+                        value.replace("Z", "+00:00")
+                    )
+                    if column.get(
+                        "timezone"
+                    ) == "UTC" and parsed.utcoffset() != timedelta(0):
                         raise ValueError(f"{name} must use UTC.")
                 elif type_name.startswith("DECIMAL("):
                     if not _decimal_fits_contract(value, type_name):
@@ -396,7 +395,9 @@ def validate_contract_rows(
                     if isinstance(value, bool) or not isinstance(value, int):
                         raise ValueError(f"{name} must be INT.")
                 else:
-                    raise ValueError(f"Unsupported contract type {type_name} for {name}.")
+                    raise ValueError(
+                        f"Unsupported contract type {type_name} for {name}."
+                    )
 
                 allowed_values = column.get("allowed_values")
                 if allowed_values is not None and value not in allowed_values:
@@ -426,7 +427,8 @@ def validate_contract_rows(
 
         except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
             raise ValueError(
-                f"Contract validation failed for {entity_name} row {row_number}: "
+                f"Contract validation failed for {entity_name} "
+                f"row {row_number}: "
                 f"{row!r}. Reason: {exc}"
             ) from exc
 
@@ -434,6 +436,7 @@ def validate_contract_rows(
 # ============================================================
 # Raw response paths
 # ============================================================
+
 
 def build_fx_raw_path(
     config: dict[str, Any],
@@ -445,8 +448,7 @@ def build_fx_raw_path(
     template = config["raw_response_path"]
 
     return (
-        template
-        .replace("<date>", start.isoformat(), 1)
+        template.replace("<date>", start.isoformat(), 1)
         .replace("<date>", end_exclusive.isoformat(), 1)
         .replace("<timestamp>", timestamp)
     )
@@ -463,8 +465,7 @@ def build_weather_raw_path(
     template = config["raw_response_path"]
 
     return (
-        template
-        .replace("<city>", city_slug(city))
+        template.replace("<city>", city_slug(city))
         .replace("<date>", start.isoformat(), 1)
         .replace("<date>", end_exclusive.isoformat(), 1)
         .replace("<timestamp>", timestamp)
@@ -474,6 +475,7 @@ def build_weather_raw_path(
 # ============================================================
 # HTTP request and raw archiving
 # ============================================================
+
 
 def request_and_archive(
     url: str,
@@ -510,9 +512,7 @@ def request_and_archive(
                 response_bytes = response.read()
 
             if status != 200:
-                raise RuntimeError(
-                    f"Unexpected HTTP status: {status}"
-                )
+                raise RuntimeError(f"Unexpected HTTP status: {status}")
 
             # Archive original response before parsing.
             raw_response_path.parent.mkdir(
@@ -546,9 +546,7 @@ def request_and_archive(
             )
 
             try:
-                payload = json.loads(
-                    response_bytes.decode("utf-8")
-                )
+                payload = json.loads(response_bytes.decode("utf-8"))
 
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                 raise ValueError(
@@ -576,14 +574,14 @@ def request_and_archive(
                 try:
                     wait_seconds = float(retry_after)
                 except ValueError:
-                    wait_seconds = 2 ** attempt
+                    wait_seconds = 2**attempt
             else:
-                wait_seconds = 2 ** attempt
+                wait_seconds = 2**attempt
 
         except (URLError, TimeoutError) as exc:
 
             last_error = exc
-            wait_seconds = 2 ** attempt
+            wait_seconds = 2**attempt
 
         if attempt < retries:
             logger.warning(
@@ -603,15 +601,14 @@ def request_and_archive(
 # FX normalization
 # ============================================================
 
+
 def normalize_fx_records(
     payload: Any,
     retrieved_at: str,
 ) -> list[dict[str, Any]]:
 
     if not isinstance(payload, list):
-        raise ValueError(
-            "Frankfurter response must be a list."
-        )
+        raise ValueError("Frankfurter response must be a list.")
 
     rows = []
     seen_keys = set()
@@ -625,9 +622,7 @@ def normalize_fx_records(
             rate = Decimal(str(record["rate"]))
 
         except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
-            raise ValueError(
-                f"Invalid Frankfurter record: {record}"
-            ) from exc
+            raise ValueError(f"Invalid Frankfurter record: {record}") from exc
 
         if base != "EGP" or quote != "USD":
             raise ValueError(
@@ -655,14 +650,16 @@ def normalize_fx_records(
 
         seen_keys.add(key)
 
-        rows.append({
-            "rate_date": rate_date.isoformat(),
-            "base_currency_code": base,
-            "target_currency_code": quote,
-            "exchange_rate": decimal_string(rate),
-            "source_name": FX_SOURCE_NAME,
-            "retrieved_at": retrieved_at,
-        })
+        rows.append(
+            {
+                "rate_date": rate_date.isoformat(),
+                "base_currency_code": base,
+                "target_currency_code": quote,
+                "exchange_rate": decimal_string(rate),
+                "source_name": FX_SOURCE_NAME,
+                "retrieved_at": retrieved_at,
+            }
+        )
 
     rows.sort(key=lambda row: row["rate_date"])
 
@@ -723,9 +720,7 @@ def fetch_fx(
         end_exclusive,
     )
 
-    normalized_path = (
-        output_root / config["normalized_file"]
-    )
+    normalized_path = output_root / config["normalized_file"]
 
     write_csv(
         normalized_path,
@@ -744,6 +739,7 @@ def fetch_fx(
 # ============================================================
 # Weather normalization
 # ============================================================
+
 
 def normalize_weather_payload(
     payload: dict[str, Any],
@@ -783,16 +779,12 @@ def normalize_weather_payload(
     ]
 
     if not all(isinstance(values, list) for values in arrays):
-        raise ValueError(
-            f"Weather daily values must be lists for {city}."
-        )
+        raise ValueError(f"Weather daily values must be lists for {city}.")
 
     lengths = {len(values) for values in arrays}
 
     if len(lengths) != 1:
-        raise ValueError(
-            f"Weather arrays have different lengths for {city}."
-        )
+        raise ValueError(f"Weather arrays have different lengths for {city}.")
 
     expected_dates = [
         (start + timedelta(days=offset)).isoformat()
@@ -801,8 +793,7 @@ def normalize_weather_payload(
 
     if dates != expected_dates:
         raise ValueError(
-            f"Weather dates do not match the requested window "
-            f"for {city}."
+            f"Weather dates do not match the requested window " f"for {city}."
         )
 
     rows = []
@@ -816,10 +807,20 @@ def normalize_weather_payload(
         weather_code_value = weather_codes[index]
 
         try:
-            mean_temp = Decimal(str(mean_value)) if mean_value is not None else None
-            max_temp = Decimal(str(max_value)) if max_value is not None else None
-            min_temp = Decimal(str(min_value)) if min_value is not None else None
-            rainfall = Decimal(str(rainfall_value)) if rainfall_value is not None else None
+            mean_temp = (
+                Decimal(str(mean_value)) if mean_value is not None else None
+            )
+            max_temp = (
+                Decimal(str(max_value)) if max_value is not None else None
+            )
+            min_temp = (
+                Decimal(str(min_value)) if min_value is not None else None
+            )
+            rainfall = (
+                Decimal(str(rainfall_value))
+                if rainfall_value is not None
+                else None
+            )
         except (InvalidOperation, ValueError, TypeError) as exc:
             offending_row = {
                 "observation_date": observation_date,
@@ -847,7 +848,8 @@ def normalize_weather_payload(
         }
 
         numeric_values = [
-            value for value in (mean_temp, max_temp, min_temp, rainfall)
+            value
+            for value in (mean_temp, max_temp, min_temp, rainfall)
             if value is not None
         ]
         if any(not value.is_finite() for value in numeric_values):
@@ -872,7 +874,10 @@ def normalize_weather_payload(
         try:
             if isinstance(weather_code_value, bool):
                 raise ValueError("Boolean is not a weather code.")
-            if isinstance(weather_code_value, float) and not weather_code_value.is_integer():
+            if (
+                isinstance(weather_code_value, float)
+                and not weather_code_value.is_integer()
+            ):
                 raise ValueError("Fractional value is not a weather code.")
             weather_code = (
                 int(weather_code_value)
@@ -885,19 +890,31 @@ def normalize_weather_payload(
                 "Weather code must be an integer."
             ) from exc
 
-        rows.append({
-            "observation_date": observation_date,
-            "city": city,
-            "latitude": decimal_string(latitude),
-            "longitude": decimal_string(longitude),
-            "temperature_mean": decimal_string(mean_temp) if mean_temp is not None else None,
-            "temperature_max": decimal_string(max_temp) if max_temp is not None else None,
-            "temperature_min": decimal_string(min_temp) if min_temp is not None else None,
-            "rainfall": decimal_string(rainfall) if rainfall is not None else None,
-            "weather_code": weather_code,
-            "source_name": WEATHER_SOURCE_NAME,
-            "retrieved_at": retrieved_at,
-        })
+        rows.append(
+            {
+                "observation_date": observation_date,
+                "city": city,
+                "latitude": decimal_string(latitude),
+                "longitude": decimal_string(longitude),
+                "temperature_mean": (
+                    decimal_string(mean_temp)
+                    if mean_temp is not None
+                    else None
+                ),
+                "temperature_max": (
+                    decimal_string(max_temp) if max_temp is not None else None
+                ),
+                "temperature_min": (
+                    decimal_string(min_temp) if min_temp is not None else None
+                ),
+                "rainfall": (
+                    decimal_string(rainfall) if rainfall is not None else None
+                ),
+                "weather_code": weather_code,
+                "source_name": WEATHER_SOURCE_NAME,
+                "retrieved_at": retrieved_at,
+            }
+        )
 
     return rows
 
@@ -980,9 +997,7 @@ def fetch_weather(
 
         all_rows.extend(city_rows)
 
-    expected_rows = (
-        len(cities) * (end_exclusive - start).days
-    )
+    expected_rows = len(cities) * (end_exclusive - start).days
 
     if len(all_rows) != expected_rows:
         raise ValueError(
@@ -990,15 +1005,10 @@ def fetch_weather(
             f"received {len(all_rows)}."
         )
 
-    keys = [
-        (row["observation_date"], row["city"])
-        for row in all_rows
-    ]
+    keys = [(row["observation_date"], row["city"]) for row in all_rows]
 
     if len(keys) != len(set(keys)):
-        raise ValueError(
-            "Duplicate weather primary keys detected."
-        )
+        raise ValueError("Duplicate weather primary keys detected.")
 
     validate_contract_rows(
         contract,
@@ -1008,9 +1018,7 @@ def fetch_weather(
         end_exclusive,
     )
 
-    normalized_path = (
-        output_root / config["normalized_file"]
-    )
+    normalized_path = output_root / config["normalized_file"]
 
     write_csv(
         normalized_path,
@@ -1029,6 +1037,7 @@ def fetch_weather(
 # ============================================================
 # Main ingestion
 # ============================================================
+
 
 def run_ingestion(
     contract_path: str | Path = "contracts/data_contract.yaml",
